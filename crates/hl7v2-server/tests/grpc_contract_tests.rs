@@ -41,10 +41,11 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio::time::sleep;
     use tokio_stream::StreamExt;
-    use tonic::codec::{Codec, ProstCodec, Streaming};
+    use tonic::codec::{Codec, Streaming};
     use tonic::codegen::Bytes;
     use tonic::metadata::MetadataValue;
     use tonic::{Code, Request};
+    use tonic_prost::ProstCodec;
 
     /// Helper to create a mock AppState
     fn mock_state() -> Arc<AppState> {

@@ -49,8 +49,9 @@ utoipa-swagger-ui = { version = "9.0", features = ["axum"] }
 utoipa = { version = "5.4", features = ["yaml"] }
 subtle = "2.6.1"
 tonic = { workspace = true }
+tonic-prost = { workspace = true }
 prost = { workspace = true }
-prost-types = "0.13"
+prost-types = "0.14"
 tokio-stream = { version = "0.1.18", features = ["net"] }
 
 [dev-dependencies]
@@ -70,8 +71,8 @@ name = "hl7v2-server"
 path = "src/main.rs"
 
 [build-dependencies]
-prost-build = "0.13.5"
-tonic-build = { workspace = true }
+prost-build = "0.14"
+tonic-prost-build = { workspace = true }
 protoc-bin-vendored = { workspace = true }
 
 [lints]

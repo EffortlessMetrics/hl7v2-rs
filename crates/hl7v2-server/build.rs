@@ -1,7 +1,5 @@
 //! Build helper for generating gRPC bindings during compilation.
 
-extern crate tonic_build;
-
 use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -29,10 +27,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut prost_config = prost_build::Config::new();
     prost_config.protoc_executable(protoc);
 
-    tonic_build::configure()
+    tonic_prost_build::configure()
         .build_server(true)
         .build_client(true)
-        .compile_protos_with_config(
+        .compile_with_config(
             prost_config,
             &[proto_file.as_path()],
             &[proto_dir.as_path()],
