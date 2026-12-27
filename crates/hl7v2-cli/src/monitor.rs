@@ -68,7 +68,12 @@ pub struct MemoryInfo {
 
 /// Get current memory usage
 pub fn get_memory_info() -> MemoryInfo {
-    let mut sys = System::new_all();
+    let Ok(mut sys) = System::new_all() else {
+        return MemoryInfo {
+            resident_set_size: None,
+            virtual_memory_size: None,
+        };
+    };
     sys.refresh_all();
 
     let Ok(pid) = sysinfo::get_current_pid() else {
@@ -99,7 +104,11 @@ pub struct CpuInfo {
 
 /// Get current CPU usage
 pub fn get_cpu_info() -> CpuInfo {
-    let mut sys = System::new_all();
+    let Ok(mut sys) = System::new_all() else {
+        return CpuInfo {
+            cpu_usage_percent: None,
+        };
+    };
     sys.refresh_all();
 
     let cpus = sys.cpus();
@@ -108,7 +117,7 @@ pub fn get_cpu_info() -> CpuInfo {
             cpu_usage_percent: None,
         };
     };
-    let total_usage: f64 = cpus.iter().map(|cpu| f64::from(cpu.cpu_usage())).sum();
+    let total_usage: f64 = cpus.iter().map(|cpu| f64::from(cpu.usage())).sum();
     let cpu_usage = total_usage / f64::from(cpu_count);
 
     CpuInfo {
@@ -127,17 +136,21 @@ pub struct SystemInfo {
 
 /// Get comprehensive system information
 pub fn get_system_info() -> SystemInfo {
-    let mut sys = System::new_all();
-    sys.refresh_all();
-
     let memory_info = get_memory_info();
     let cpu_info = get_cpu_info();
+    let (total_memory, used_memory) = match System::new_all() {
+        Ok(mut sys) => {
+            sys.refresh_all();
+            (sys.total_memory(), sys.used_memory())
+        }
+        Err(_) => (0, 0),
+    };
 
     SystemInfo {
         memory: memory_info,
         cpu: cpu_info,
-        total_memory: sys.total_memory(),
-        used_memory: sys.used_memory(),
+        total_memory,
+        used_memory,
     }
 }
 

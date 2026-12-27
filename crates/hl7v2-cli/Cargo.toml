@@ -28,7 +28,7 @@ hl7v2 = { version = "1.5.0", path = "../hl7v2", features = [
     "synthetic",
 ] }
 hl7v2-server = { version = "1.5.0", path = "../hl7v2-server" }
-sysinfo = "0.38.2"
+sysinfo = "0.40"
 tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }

@@ -512,7 +512,7 @@ pub(crate) fn workspace_member_packages(metadata: &Metadata) -> HashMap<String, 
         .filter(|pkg| {
             !EXCLUDED_PUBLISHABLE_WORKSPACE_PACKAGES
                 .iter()
-                .any(|excluded| *excluded == pkg.name)
+                .any(|excluded| *excluded == pkg.name.as_str())
         })
         .cloned()
         .map(|pkg| (pkg.name.to_string(), pkg))
