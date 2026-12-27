@@ -6269,7 +6269,17 @@ fn check_operator_error_guidance_guide() -> Result<()> {
     let validation = read_json_file(&cli_validation)?;
     let validation_label = path_to_arg(&cli_validation)?;
     ensure_json_path_bool(&validation, &["valid"], false, &validation_label)?;
-    ensure_json_path_u64(&validation, &["issue_count"], 1, &validation_label)?;
+    ensure_json_path_u64(&validation, &["issue_count"], 2, &validation_label)?;
+    ensure_json_object_array_contains_fields(
+        &validation,
+        &["issues"],
+        &[
+            ("code", "too_few_components"),
+            ("path", "PID.5"),
+            ("severity", "error"),
+        ],
+        &validation_label,
+    )?;
     ensure_json_object_array_contains_fields(
         &validation,
         &["issues"],
@@ -6782,7 +6792,17 @@ fn check_evidence_artifacts_guide() -> Result<()> {
     let validation = read_json_file(&validation_report)?;
     let validation_label = path_to_arg(&validation_report)?;
     ensure_json_path_bool(&validation, &["valid"], false, &validation_label)?;
-    ensure_json_path_u64(&validation, &["issue_count"], 1, &validation_label)?;
+    ensure_json_path_u64(&validation, &["issue_count"], 2, &validation_label)?;
+    ensure_json_object_array_contains_fields(
+        &validation,
+        &["issues"],
+        &[
+            ("code", "too_few_components"),
+            ("path", "PID.5"),
+            ("severity", "error"),
+        ],
+        &validation_label,
+    )?;
     ensure_json_object_array_contains_fields(
         &validation,
         &["issues"],
