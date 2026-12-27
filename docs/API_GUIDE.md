@@ -13,17 +13,23 @@ By default, the server runs on `http://localhost:8080`. All API paths are relati
 ## Authentication
 
 If `HL7V2_API_KEY` is configured on the server, requests to `/hl7/*` and
-`/metrics` must include the `X-API-Key` header. `/health` and `/ready` remain
-public for load-balancer and orchestration probes.
+`/metrics` must include the `X-API-Key` header (validated in constant time).
+`/health` and `/ready` remain public for load-balancer and orchestration probes.
+`/api/openapi.yaml` and `/api/docs` are also public by design; they serve only
+the static compile-time OpenAPI specification and Swagger UI assets and cannot
+expose runtime PHI or secret configuration.
 
 ```bash
--H "X-API-Key: your-secret-api-key"
+-H "X-API-Key: ${HL7V2_API_KEY}"
 ```
 
-For browser clients, `HL7V2_CORS_ALLOWED_ORIGINS` controls the allowed origin
-list. If it is unset, the server keeps its permissive compatibility default and
-logs a startup warning. Set it to a comma-separated list of trusted origins;
-this policy does not replace API-key authentication.
+On loopback binds (`127.0.0.1` / `[::1]`), unauthenticated operation and
+permissive CORS (`*`) are permitted with startup warnings. On externally
+reachable binds (`0.0.0.0`, `[::]`, or non-loopback IPs), startup fails closed
+unless both a non-empty, non-placeholder `HL7V2_API_KEY` and an explicit
+`HL7V2_CORS_ALLOWED_ORIGINS` allowlist are configured, or
+`HL7V2_ALLOW_INSECURE_EXPOSURE=true` is explicitly set. CORS does not replace
+API-key authentication or reverse-proxy TLS termination.
 
 ---
 

@@ -1,7 +1,6 @@
 //! HL7v2 HTTP/REST API server binary.
 
-use hl7v2_server::{CorsAllowedOrigins, Server, ServerConfig};
-use std::net::SocketAddr;
+use hl7v2_server::{ExposurePolicyReport, Server, ServerConfig};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
@@ -26,19 +25,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("Starting HL7v2 HTTP server");
     tracing::info!("Bind address: {}", config.bind_address);
-    if config.api_key.is_some() {
-        tracing::info!("API key authentication enabled");
-    } else {
-        tracing::warn!(
-            bind_address = %config.bind_address,
-            "API key authentication is disabled; /hl7 and /metrics routes are publicly accessible"
-        );
+    let exposure_policy = config.exposure_policy();
+    log_exposure_policy(&exposure_policy);
+    if exposure_policy.api_key_configured {
+        tracing::info!("API key authentication enabled for /hl7/* and /metrics");
     }
-    log_bind_security_warning(&config.bind_address);
     tracing::info!("CORS allowed origins: {:?}", config.cors_allowed_origins);
-    log_cors_security_warning(&config.cors_allowed_origins);
 
-    // Create and run server
+    // Create and run server (enforces exposure policy fail-closed).
     let server = Server::new(config)?;
 
     server.serve().await?;
@@ -46,32 +40,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn log_bind_security_warning(bind_address: &str) {
-    if bind_address_is_unspecified(bind_address) {
-        tracing::warn!(
-            bind_address = %bind_address,
-            "server is bound to all network interfaces; restrict network exposure and terminate TLS at a trusted proxy"
-        );
+fn log_exposure_policy(report: &ExposurePolicyReport) {
+    for finding in &report.findings {
+        if finding.blocking {
+            tracing::error!(
+                code = ?finding.code,
+                bind_scope = ?report.bind_scope,
+                remediation = %finding.remediation,
+                "{}",
+                finding.message
+            );
+        } else {
+            tracing::warn!(
+                code = ?finding.code,
+                bind_scope = ?report.bind_scope,
+                remediation = %finding.remediation,
+                "{}",
+                finding.message
+            );
+        }
     }
-}
-
-fn bind_address_is_unspecified(bind_address: &str) -> bool {
-    bind_address
-        .parse::<SocketAddr>()
-        .map(|address| address.ip().is_unspecified())
-        .unwrap_or(false)
-}
-
-fn log_cors_security_warning(origins: &CorsAllowedOrigins) {
-    if cors_policy_is_permissive(origins) {
-        tracing::warn!(
-            "CORS allows any origin, method, and header; set HL7V2_CORS_ALLOWED_ORIGINS to a comma-separated allowlist for browser clients"
-        );
-    }
-}
-
-fn cors_policy_is_permissive(origins: &CorsAllowedOrigins) -> bool {
-    matches!(origins, CorsAllowedOrigins::Any)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +92,7 @@ where
 }
 
 fn usage() -> &'static str {
-    "Usage: hl7v2-server [--print-config]\n\nOptions:\n  --print-config  Print sanitized effective server configuration as JSON and exit\n  -h, --help      Print help\n\nEnvironment:\n  HL7V2_CONFIG                Optional TOML/YAML config file with [server], [ack], and [quarantine] settings\n  BIND_ADDRESS                Override bind address (default: 127.0.0.1:8080)\n  HL7V2_API_KEY               API key for protected /hl7/* and /metrics routes\n  HL7V2_CORS_ALLOWED_ORIGINS  Comma-separated CORS origins, or * for any\n  HL7V2_MAX_MESSAGE_SIZE      Maximum decoded HL7 message size in bytes (default: 50 MiB)\n  HL7V2_PROFILE_PATHS         Profile files that must load before readiness passes\n  HL7V2_BUNDLE_OUTPUT_ROOT    Existing writable directory for server-generated evidence bundles\n  RUST_LOG                    tracing filter, for example hl7v2_server=info,tower_http=debug\n  RUST_LOG_FORMAT             set to json for JSON logs; any other value uses text logs"
+    "Usage: hl7v2-server [--print-config]\n\nOptions:\n  --print-config  Print sanitized effective server configuration (including exposure policy) as JSON and exit\n  -h, --help      Print help\n\nExposure Policy:\n  - Loopback binds (127.0.0.1 / [::1]) allow unauthenticated operation and permissive CORS with startup warnings.\n  - Externally reachable binds (0.0.0.0, [::], or non-loopback IPs) fail closed unless both HL7V2_API_KEY and an explicit HL7V2_CORS_ALLOWED_ORIGINS allowlist are configured, or HL7V2_ALLOW_INSECURE_EXPOSURE=true is explicitly set.\n  - /hl7/* and /metrics require X-API-Key when HL7V2_API_KEY is configured; /health, /ready, /api/openapi.yaml, and /api/docs are public by design.\n  - Native HTTP/gRPC TLS termination is not provided; terminate TLS at a trusted reverse proxy.\n\nEnvironment:\n  HL7V2_CONFIG                   Optional TOML/YAML config file with [server], [ack], and [quarantine] settings\n  BIND_ADDRESS                   Override bind address (default: 127.0.0.1:8080)\n  HL7V2_API_KEY                  API key for protected /hl7/* and /metrics routes (required for external binds unless overridden)\n  HL7V2_CORS_ALLOWED_ORIGINS     Comma-separated CORS origins, or * for any (explicit allowlist required for external binds unless overridden)\n  HL7V2_ALLOW_INSECURE_EXPOSURE  Set to true/1 to explicitly permit unauthenticated or permissive-CORS external binds\n  HL7V2_MAX_MESSAGE_SIZE         Maximum decoded HL7 message size in bytes (default: 50 MiB)\n  HL7V2_PROFILE_PATHS            Profile files that must load before readiness passes\n  HL7V2_BUNDLE_OUTPUT_ROOT       Existing writable directory for server-generated evidence bundles\n  RUST_LOG                       tracing filter, for example hl7v2_server=info,tower_http=debug\n  RUST_LOG_FORMAT                set to json for JSON logs; any other value uses text logs"
 }
 
 fn init_tracing() {
@@ -186,22 +174,25 @@ mod tests {
     }
 
     #[test]
-    fn bind_security_warning_only_matches_unspecified_addresses() {
-        assert!(bind_address_is_unspecified("0.0.0.0:8080"));
-        assert!(bind_address_is_unspecified("[::]:8080"));
-        assert!(!bind_address_is_unspecified("127.0.0.1:8080"));
-        assert!(!bind_address_is_unspecified("not-an-address"));
-    }
-
-    #[test]
-    fn cors_security_warning_only_matches_permissive_policy()
-    -> Result<(), Box<dyn std::error::Error>> {
-        if !cors_policy_is_permissive(&CorsAllowedOrigins::Any) {
-            return Err("Any CORS policy should be treated as permissive".into());
-        }
-        if cors_policy_is_permissive(&CorsAllowedOrigins::list(["https://app.example"])) {
-            return Err("an explicit CORS origin list should not be treated as permissive".into());
-        }
-        Ok(())
+    fn exposure_policy_flags_unspecified_bind_and_permissive_cors() {
+        let report = hl7v2_server::evaluate_exposure_policy(
+            "0.0.0.0:8080",
+            Some("valid-test-key"),
+            &hl7v2_server::CorsAllowedOrigins::Any,
+            false,
+        );
+        assert!(report.is_rejected());
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == hl7v2_server::ExposureFindingCode::UnspecifiedBind)
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == hl7v2_server::ExposureFindingCode::ExternalPermissiveCors)
+        );
     }
 }

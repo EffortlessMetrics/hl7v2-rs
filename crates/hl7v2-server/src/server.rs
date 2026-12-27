@@ -1,5 +1,6 @@
 //! HTTP server implementation.
 
+use crate::exposure::{ExposurePolicyReport, evaluate_exposure_policy, normalize_api_key};
 use crate::models::{
     AckPolicyConfig, PublicQuarantineConfig, QuarantineConfig, ReadinessCheck, ReadyResponse,
 };
@@ -112,6 +113,8 @@ pub struct ServerConfig {
     pub api_key: Option<String>,
     /// CORS origin policy
     pub cors_allowed_origins: CorsAllowedOrigins,
+    /// Explicitly permit externally reachable unauthenticated or permissive-CORS exposure.
+    pub allow_insecure_exposure: bool,
     /// Configured profile files that must load before the server is ready.
     pub profile_paths: Vec<String>,
     /// Optional config file source used to build this configuration.
@@ -132,6 +135,7 @@ impl Default for ServerConfig {
             max_message_size: 50 * 1024 * 1024, // 50MB
             api_key: None,
             cors_allowed_origins: CorsAllowedOrigins::default(),
+            allow_insecure_exposure: false,
             profile_paths: Vec::new(),
             config_source: None,
             bundle_output_root: None,
@@ -154,6 +158,10 @@ pub struct PublicServerConfig {
     pub api_key_configured: bool,
     /// CORS origin policy.
     pub cors_allowed_origins: PublicCorsAllowedOrigins,
+    /// Whether `HL7V2_ALLOW_INSECURE_EXPOSURE` / `allow_insecure_exposure` is enabled.
+    pub allow_insecure_exposure: bool,
+    /// Evaluated startup exposure policy state and findings (sanitized, no secrets).
+    pub exposure_policy: ExposurePolicyReport,
     /// Profile paths checked by readiness.
     pub profile_paths: Vec<String>,
     /// Optional config file source.
@@ -191,8 +199,19 @@ struct FileServerConfig {
     host: Option<String>,
     port: Option<u16>,
     api_key: Option<String>,
+    allow_insecure_exposure: Option<bool>,
     bundle_output_root: Option<PathBuf>,
     max_message_size: Option<usize>,
+}
+
+fn parse_bool_env(name: &str, value: &str) -> Result<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" => Ok(true),
+        "false" | "0" => Ok(false),
+        _ => Err(crate::Error::Config(format!(
+            "{name} must be a boolean ('true', 'false', '1', or '0')"
+        ))),
+    }
 }
 
 fn parse_max_message_size_env(value: &str) -> Result<usize> {
@@ -217,7 +236,11 @@ impl ServerConfig {
             .ok()
             .map(|value| parse_max_message_size_env(&value))
             .transpose()?;
-        Self::from_sources_with_message_size(
+        let allow_insecure_exposure = std::env::var("HL7V2_ALLOW_INSECURE_EXPOSURE")
+            .ok()
+            .map(|value| parse_bool_env("HL7V2_ALLOW_INSECURE_EXPOSURE", &value))
+            .transpose()?;
+        Self::from_sources_with_options(
             config_path.as_deref(),
             std::env::var("BIND_ADDRESS").ok(),
             std::env::var("HL7V2_API_KEY").ok(),
@@ -225,6 +248,7 @@ impl ServerConfig {
             std::env::var_os("HL7V2_PROFILE_PATHS"),
             std::env::var_os("HL7V2_BUNDLE_OUTPUT_ROOT"),
             max_message_size,
+            allow_insecure_exposure,
         )
     }
 
@@ -237,7 +261,7 @@ impl ServerConfig {
         profile_paths: Option<OsString>,
         bundle_output_root: Option<OsString>,
     ) -> Result<Self> {
-        Self::from_sources_with_message_size(
+        Self::from_sources_with_options(
             config_path,
             bind_address,
             api_key,
@@ -245,10 +269,16 @@ impl ServerConfig {
             profile_paths,
             bundle_output_root,
             None,
+            None,
         )
     }
 
-    fn from_sources_with_message_size(
+    /// Build server configuration from explicit sources, including the explicit insecure-exposure override.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors explicit environment/config source inputs without reading process globals"
+    )]
+    pub fn from_sources_with_options(
         config_path: Option<&Path>,
         bind_address: Option<String>,
         api_key: Option<String>,
@@ -256,6 +286,7 @@ impl ServerConfig {
         profile_paths: Option<OsString>,
         bundle_output_root: Option<OsString>,
         max_message_size: Option<usize>,
+        allow_insecure_exposure: Option<bool>,
     ) -> Result<Self> {
         let mut config = if let Some(path) = config_path {
             let mut config = Self::from_config_file(path)?;
@@ -270,7 +301,7 @@ impl ServerConfig {
         }
 
         if let Some(api_key) = api_key {
-            config.api_key = Some(api_key);
+            config.api_key = normalize_api_key(Some(api_key.as_str())).map(str::to_string);
         }
 
         if let Some(cors_allowed_origins) = cors_allowed_origins {
@@ -289,7 +320,11 @@ impl ServerConfig {
             config.max_message_size = max_message_size;
         }
 
-        config.validate()?;
+        if let Some(allow_insecure_exposure) = allow_insecure_exposure {
+            config.allow_insecure_exposure = allow_insecure_exposure;
+        }
+
+        config.validate_structure()?;
         Ok(config)
     }
 
@@ -314,7 +349,10 @@ impl ServerConfig {
             config.bind_address = format!("{DEFAULT_BIND_HOST}:{port}");
         }
         if let Some(api_key) = file_config.server.api_key {
-            config.api_key = Some(api_key);
+            config.api_key = normalize_api_key(Some(api_key.as_str())).map(str::to_string);
+        }
+        if let Some(allow_insecure_exposure) = file_config.server.allow_insecure_exposure {
+            config.allow_insecure_exposure = allow_insecure_exposure;
         }
         if let Some(bundle_output_root) = file_config.server.bundle_output_root {
             config.bundle_output_root = Some(bundle_output_root);
@@ -325,11 +363,22 @@ impl ServerConfig {
         config.ack_policy = file_config.ack;
         config.quarantine = file_config.quarantine;
 
-        config.validate()?;
+        config.validate_structure()?;
         Ok(config)
     }
 
-    fn validate(&self) -> Result<()> {
+    /// Evaluate the effective network exposure policy without reading globals.
+    pub fn exposure_policy(&self) -> ExposurePolicyReport {
+        evaluate_exposure_policy(
+            &self.bind_address,
+            self.api_key.as_deref(),
+            &self.cors_allowed_origins,
+            self.allow_insecure_exposure,
+        )
+    }
+
+    /// Validate structural configuration invariants (limits, CORS syntax).
+    fn validate_structure(&self) -> Result<()> {
         if self.max_message_size == 0 {
             return Err(crate::Error::Config(
                 "max_message_size must be greater than zero".to_string(),
@@ -357,14 +406,27 @@ impl ServerConfig {
         Ok(())
     }
 
+    /// Validate both structural invariants and the startup exposure policy.
+    pub fn validate_for_startup(&self) -> Result<ExposurePolicyReport> {
+        self.validate_structure()?;
+        let report = self.exposure_policy();
+        if let Some(summary) = report.rejection_summary() {
+            return Err(crate::Error::Config(summary));
+        }
+        Ok(report)
+    }
+
     /// Return a sanitized public view of this configuration.
     pub fn to_public_config(&self) -> PublicServerConfig {
+        let exposure_policy = self.exposure_policy();
         PublicServerConfig {
             bind_address: self.bind_address.clone(),
             max_body_size: self.max_body_size,
             max_message_size: self.max_message_size,
-            api_key_configured: self.api_key.is_some(),
+            api_key_configured: exposure_policy.api_key_configured,
             cors_allowed_origins: public_cors_allowed_origins(&self.cors_allowed_origins),
+            allow_insecure_exposure: self.allow_insecure_exposure,
+            exposure_policy,
             profile_paths: self.profile_paths.clone(),
             config_source: self.config_source.clone(),
             bundle_output_root_configured: self.bundle_output_root.is_some(),
@@ -619,8 +681,9 @@ pub struct Server {
 
 impl Server {
     /// Create a new server with the given configuration.
-    pub fn new(config: ServerConfig) -> Result<Self> {
-        config.validate()?;
+    pub fn new(mut config: ServerConfig) -> Result<Self> {
+        config.api_key = normalize_api_key(config.api_key.as_deref()).map(str::to_string);
+        config.validate_for_startup()?;
         // Initialize Prometheus metrics recorder
         let metrics_handle = crate::metrics::init_metrics_recorder();
 
@@ -790,13 +853,19 @@ impl ServerBuilder {
 
     /// Set the API key for authentication
     pub fn api_key(mut self, api_key: Option<String>) -> Self {
-        self.config.api_key = api_key;
+        self.config.api_key = normalize_api_key(api_key.as_deref()).map(str::to_string);
         self
     }
 
     /// Set the CORS allowed origins.
     pub fn cors_allowed_origins(mut self, origins: CorsAllowedOrigins) -> Self {
         self.config.cors_allowed_origins = origins;
+        self
+    }
+
+    /// Explicitly allow externally reachable unauthenticated or permissive-CORS exposure.
+    pub fn allow_insecure_exposure(mut self, allow: bool) -> Self {
+        self.config.allow_insecure_exposure = allow;
         self
     }
 

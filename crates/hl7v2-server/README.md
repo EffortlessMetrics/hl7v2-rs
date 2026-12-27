@@ -20,7 +20,9 @@ Useful release-candidate workflows include:
   configured bundle output root.
 - `POST /hl7/ack-policy` for policy-driven ACK/NAK decisions.
 - `/metrics` for Prometheus metrics; it requires `X-API-Key` when
-  `HL7V2_API_KEY` is configured, while `/health` and `/ready` remain public.
+  `HL7V2_API_KEY` is configured, while `/health`, `/ready`,
+  `/api/openapi.yaml`, and `/api/docs` remain public by design (static docs
+  cannot expose runtime PHI or secrets).
 
 The gRPC service implements `Parse`, `ParseStream`, `Validate`, `ProfileLint`,
 `ProfileExplain`, `ProfileTest`, `ValidateRedacted`, `CreateEvidenceBundle`,
@@ -53,21 +55,28 @@ are not metric labels.
 The server reuses the same evidence contracts as the CLI and `hl7v2` library
 instead of defining a server-only report language.
 
-### CORS and authentication
+### Exposure policy, CORS, and authentication
 
-When `HL7V2_CORS_ALLOWED_ORIGINS` is unset, the server allows any origin,
-method, and header for browser requests and emits a startup warning. Set the
-variable to a comma-separated list of trusted origins to narrow that policy:
+`hl7v2-server` binds to `127.0.0.1:8080` by default. Loopback binds allow
+unauthenticated local development and permissive CORS (`*`) with startup
+warnings. Externally reachable binds (`0.0.0.0`, `[::]`, or non-loopback IPs)
+fail closed at startup unless both a non-empty, non-placeholder `HL7V2_API_KEY`
+and an explicit `HL7V2_CORS_ALLOWED_ORIGINS` allowlist are configured, or
+`HL7V2_ALLOW_INSECURE_EXPOSURE=true` is explicitly set:
 
 ```bash
-HL7V2_CORS_ALLOWED_ORIGINS="https://app.example,https://ops.example" \\
+BIND_ADDRESS="0.0.0.0:8080" \
+HL7V2_API_KEY="$(openssl rand -base64 32)" \
+HL7V2_CORS_ALLOWED_ORIGINS="https://app.example,https://ops.example" \
   hl7v2-server
 ```
 
 CORS does not authenticate requests. Configure `HL7V2_API_KEY`, network
-controls, and TLS termination independently. Invalid configured origins are
-rejected as configuration errors; a manually constructed invalid state fails
-closed by disabling CORS rather than panicking.
+controls, and reverse-proxy TLS termination independently (this binary does not
+terminate HTTP/gRPC TLS natively). Invalid configured origins are rejected as
+configuration errors; a manually constructed invalid state fails closed by
+disabling CORS rather than panicking. Use `hl7v2-server --print-config` to
+inspect the sanitized `exposure_policy` report before starting the server.
 
 ## Public Rust API boundary
 

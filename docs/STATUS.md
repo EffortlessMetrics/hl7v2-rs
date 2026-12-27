@@ -24,7 +24,7 @@ This document provides a transparent view of which features are fully implemente
 - 🟡 **gRPC Service**: v1.5.0 unary RPCs have contract tests. Current `main` serves gRPC with `hl7v2 serve --mode grpc`, implements `ParseStream` as one request message into one response message, `GenerateAck`, `Normalize`, `ProfileLint`, `ProfileExplain`, and `ProfileTest` for inline profile evidence, `ValidateRedacted` with opt-in v2 validation, redaction receipt, and configured quarantine output evidence, `CreateEvidenceBundle` for configured-root evidence bundle creation, `ReplayEvidenceBundle` for configured-root evidence replay, `CorpusSummarize` for inline corpus summary evidence, `CorpusFingerprint` for inline corpus fingerprint evidence, and `CorpusDiff` for inline before/after corpus diff evidence with opt-in v2 provenance.
 
 ### 🛡️ Security & Observability
-- ✅ **API Authentication**: Constant-time API Key validation.
+- ✅ **API Authentication**: Constant-time API Key validation (`X-API-Key` / gRPC `x-api-key`) with fail-closed external exposure policy (loopback allows unauthenticated dev; non-loopback binds require both `HL7V2_API_KEY` and explicit `HL7V2_CORS_ALLOWED_ORIGINS` unless `HL7V2_ALLOW_INSECURE_EXPOSURE=true` is set).
 - ✅ **Rate Limiting**: Per-IP throttling to prevent DoS.
 - ✅ **Prometheus Metrics**: Throughput, latency, and error tracking.
 - ✅ **Audit Ready**: Server metrics and structured runtime logs are available. Redacted evidence-workflow logs with hashed message-control and bundle identifiers are part of v1.4.0.

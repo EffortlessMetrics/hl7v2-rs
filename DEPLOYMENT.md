@@ -34,11 +34,13 @@ cargo run --bin hl7v2-server
 
 ```bash
 # Omit BIND_ADDRESS for the local loopback default (127.0.0.1:8080).
-# For container or network exposure, set an explicit all-interface bind:
+# For container or network exposure, set an explicit bind address along with
+# HL7V2_API_KEY and an explicit HL7V2_CORS_ALLOWED_ORIGINS allowlist
+# (external binds fail closed unless both are set or HL7V2_ALLOW_INSECURE_EXPOSURE=true):
 export BIND_ADDRESS="0.0.0.0:8080"
 export HL7V2_MAX_MESSAGE_SIZE="52428800"  # Max decoded HL7 message size (default: 50MiB)
-export HL7V2_API_KEY="$(openssl rand -base64 32)" # Generate a unique API key when needed
-export HL7V2_CORS_ALLOWED_ORIGINS="https://app.example" # Optional browser-origin allowlist
+export HL7V2_API_KEY="$(openssl rand -base64 32)" # Required for non-loopback binds
+export HL7V2_CORS_ALLOWED_ORIGINS="https://app.example" # Required explicit allowlist for non-loopback binds
 export RUST_LOG="info"                    # Log level: trace, debug, info, warn, error
 ```
 
@@ -50,9 +52,11 @@ export RUST_LOG="info"                    # Log level: trace, debug, info, warn,
 # Build Docker image
 docker build -t hl7v2-server:1.5.0 .
 
-# Run container
+# Run container (non-loopback binds require HL7V2_API_KEY and HL7V2_CORS_ALLOWED_ORIGINS)
 docker run -p 8080:8080 \
   -e BIND_ADDRESS=0.0.0.0:8080 \
+  -e HL7V2_API_KEY="$(openssl rand -base64 32)" \
+  -e HL7V2_CORS_ALLOWED_ORIGINS="https://app.example" \
   -e RUST_LOG=info \
   hl7v2-server:1.5.0
 ```
@@ -402,17 +406,43 @@ Clients must include the key:
 curl -H "X-API-Key: ${HL7V2_API_KEY}" http://localhost:8080/hl7/parse ...
 ```
 
-### Startup Security Warnings
+### Startup Exposure Policy & Security Warnings
 
-At startup, the server logs a warning when API-key authentication is disabled
-and when `BIND_ADDRESS` resolves to an unspecified address such as
-`0.0.0.0:8080` or `[::]:8080`. These warnings do not change the existing
-compatibility defaults. For production, configure `HL7V2_API_KEY`, restrict
-network exposure, and terminate TLS at a trusted reverse proxy.
+`hl7v2-server` enforces a fail-closed exposure policy at startup (see
+[ADR-013](docs/adr/0013-authentication-strategy.md)):
+
+- **Loopback binds (`127.0.0.1`, `[::1]`)** allow unauthenticated operation and
+  permissive CORS (`*`) for local development, logging startup warnings.
+- **Externally reachable binds (`0.0.0.0`, `[::]`, or any non-loopback IP)**
+  are **rejected at startup** unless both:
+  1. a non-empty, non-placeholder `HL7V2_API_KEY` (or `server.api_key`) is
+     configured, **and**
+  2. `HL7V2_CORS_ALLOWED_ORIGINS` is set to an explicit origin allowlist.
+- Empty or whitespace-only API keys are treated as absent, and known weak
+  placeholder strings are always rejected.
+- If you intentionally run an externally bound instance without API-key
+  authentication or with wildcard CORS behind isolated network controls, set
+  `HL7V2_ALLOW_INSECURE_EXPOSURE=true` (or `server.allow_insecure_exposure = true`
+  in config) to downgrade the rejection to loud startup warnings.
+- Run `hl7v2-server --print-config` to inspect the sanitized `exposure_policy`
+  state (`bind_scope`, `disposition`, and `findings`) without printing secrets.
+
+#### Route Exposure Surface
+
+- **Authenticated when `HL7V2_API_KEY` is configured**: `/hl7/*` and `/metrics`
+  (constant-time `X-API-Key` validation).
+- **Public by design (minimal, non-PHI)**: `/health` and `/ready` for
+  load-balancer and Kubernetes probes.
+- **Public by design (static compile-time contract)**: `/api/openapi.yaml` and
+  `/api/docs` (Swagger UI). They serve only the embedded static OpenAPI schema
+  and UI assets and cannot expose runtime PHI or secret configuration. Block
+  `/api/*` at your reverse proxy if you do not want API documentation reachable.
 
 ### TLS/HTTPS
 
-Use a reverse proxy (nginx, Traefik) for TLS termination:
+Native HTTP/gRPC TLS termination is **not** provided by the `hl7v2-server`
+binary. Deploy `hl7v2-server` behind a trusted TLS-terminating reverse proxy
+(nginx, Traefik, or cloud load balancer) for all protected traffic:
 
 **nginx example:**
 
@@ -476,10 +506,11 @@ spec:
 
 #### CORS policy
 
-The server currently permits any origin, method, and header when
-`HL7V2_CORS_ALLOWED_ORIGINS` is unset or set to `*`. Startup emits a warning
-when this permissive policy is active. For browser clients in a trusted
-deployment, set an explicit comma-separated origin allowlist instead:
+On loopback binds, the server permits any origin, method, and header when
+`HL7V2_CORS_ALLOWED_ORIGINS` is unset or set to `*`, and emits a startup
+warning. On externally reachable binds, permissive CORS is rejected at startup
+unless `HL7V2_ALLOW_INSECURE_EXPOSURE=true` is explicitly set. Set an explicit
+comma-separated origin allowlist for browser clients:
 
 ```bash
 export HL7V2_CORS_ALLOWED_ORIGINS="https://app.example,https://ops.example"

@@ -67,6 +67,36 @@ fn print_config_outputs_sanitized_effective_config_and_exits()
     {
         return Err(std::io::Error::other("print-config did not include CORS origin").into());
     }
+    if config
+        .get("allow_insecure_exposure")
+        .and_then(serde_json::Value::as_bool)
+        != Some(false)
+    {
+        return Err(
+            std::io::Error::other("print-config did not include allow_insecure_exposure").into(),
+        );
+    }
+    let exposure_policy = config.get("exposure_policy");
+    if exposure_policy
+        .and_then(|value| value.get("bind_scope"))
+        .and_then(serde_json::Value::as_str)
+        != Some("loopback")
+    {
+        return Err(std::io::Error::other(
+            "print-config did not include exposure_policy.bind_scope",
+        )
+        .into());
+    }
+    if exposure_policy
+        .and_then(|value| value.get("disposition"))
+        .and_then(serde_json::Value::as_str)
+        != Some("allow")
+    {
+        return Err(std::io::Error::other(
+            "print-config did not include exposure_policy.disposition",
+        )
+        .into());
+    }
 
     Ok(())
 }
