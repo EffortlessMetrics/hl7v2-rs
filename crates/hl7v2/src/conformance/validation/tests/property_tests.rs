@@ -19,7 +19,7 @@ use super::super::{
     is_within_range, validate_checksum, validate_data_type, validate_luhn_checksum,
     validate_mathematical_relationship,
 };
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use proptest::prelude::*;
 
 // ============================================================================
@@ -28,10 +28,11 @@ use proptest::prelude::*;
 
 /// Generate a valid HL7 date string (YYYYMMDD)
 fn valid_date_strategy() -> impl Strategy<Value = String> {
-    (1i32..=9999, 1u32..=12, 1u32..=31).prop_filter_map(
+    (1i16..=9999, 1i8..=12, 1i8..=31).prop_filter_map(
         "Valid calendar date",
         |(year, month, day)| {
-            NaiveDate::from_ymd_opt(year, month, day)
+            Date::new(year, month, day)
+                .ok()
                 .map(|_| format!("{year:04}{month:02}{day:02}"))
         },
     )

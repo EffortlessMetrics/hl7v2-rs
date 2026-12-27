@@ -34,7 +34,7 @@
 
 use crate::conformance::regex_cache;
 use crate::model::{Atom, Field, Message, Rep, Segment};
-use chrono::{NaiveDate, NaiveDateTime};
+use jiff::civil::{Date, DateTime};
 use serde::{Deserialize, Serialize};
 
 /// Severity of validation issues
@@ -573,7 +573,7 @@ pub fn is_valid_birth_date(value: &str) -> bool {
     }
 
     // Check if date is not in the future
-    let current_date = chrono::Utc::now().format("%Y%m%d").to_string();
+    let current_date = jiff::Timestamp::now().strftime("%Y%m%d").to_string();
     value <= current_date.as_str()
 }
 
@@ -724,7 +724,7 @@ pub fn matches_format(value: &str, format: &str, datatype: &str) -> bool {
             if parts[2].len() != 2 || !parts[2].chars().all(|c| c.is_ascii_digit()) {
                 return false;
             }
-            NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok()
+            Date::strptime("%Y-%m-%d", value).is_ok()
         }
         ("TM", "HH:MM:SS") => {
             // Check if value matches HH:MM:SS format
@@ -790,13 +790,13 @@ pub enum TimestampPrecision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedTimestamp {
     /// The parsed datetime
-    pub datetime: NaiveDateTime,
+    pub datetime: DateTime,
     /// The precision of the timestamp
     pub precision: TimestampPrecision,
 }
 
 /// Parse HL7 TS (timestamp) value
-pub fn parse_hl7_ts(s: &str) -> Option<NaiveDateTime> {
+pub fn parse_hl7_ts(s: &str) -> Option<DateTime> {
     let s = s.trim();
     // longest first
     let fmts = &[
@@ -805,14 +805,14 @@ pub fn parse_hl7_ts(s: &str) -> Option<NaiveDateTime> {
         "%Y%m%d%H",     // 10
     ];
     for f in fmts {
-        if let Ok(dt) = NaiveDateTime::parse_from_str(s, f) {
+        if let Ok(dt) = DateTime::strptime(f, s) {
             return Some(dt);
         }
     }
     if s.len() == 8
-        && let Ok(d) = NaiveDate::parse_from_str(s, "%Y%m%d")
+        && let Ok(d) = Date::strptime("%Y%m%d", s)
     {
-        return d.and_hms_opt(0, 0, 0);
+        return Some(d.at(0, 0, 0, 0));
     }
     None
 }
@@ -829,7 +829,7 @@ pub fn parse_hl7_ts_with_precision(s: &str) -> Option<ParsedTimestamp> {
     ];
 
     for (format, precision) in formats {
-        if let Ok(dt) = NaiveDateTime::parse_from_str(s, format) {
+        if let Ok(dt) = DateTime::strptime(format, s) {
             return Some(ParsedTimestamp {
                 datetime: dt,
                 precision: *precision,
@@ -839,30 +839,30 @@ pub fn parse_hl7_ts_with_precision(s: &str) -> Option<ParsedTimestamp> {
 
     // Try date only format
     if s.len() == 8
-        && let Ok(date) = NaiveDate::parse_from_str(s, "%Y%m%d")
+        && let Ok(date) = Date::strptime("%Y%m%d", s)
     {
         return Some(ParsedTimestamp {
-            datetime: date.and_hms_opt(0, 0, 0)?,
+            datetime: date.at(0, 0, 0, 0),
             precision: TimestampPrecision::Day,
         });
     }
 
     // Try year-month format
     if s.len() == 6
-        && let Ok(date) = NaiveDate::parse_from_str(&format!("{}01", s), "%Y%m%d")
+        && let Ok(date) = Date::strptime("%Y%m%d", format!("{}01", s))
     {
         return Some(ParsedTimestamp {
-            datetime: date.and_hms_opt(0, 0, 0)?,
+            datetime: date.at(0, 0, 0, 0),
             precision: TimestampPrecision::Month,
         });
     }
 
     // Try year only format
     if s.len() == 4
-        && let Ok(date) = NaiveDate::parse_from_str(&format!("{}0101", s), "%Y%m%d")
+        && let Ok(date) = Date::strptime("%Y%m%d", format!("{}0101", s))
     {
         return Some(ParsedTimestamp {
-            datetime: date.and_hms_opt(0, 0, 0)?,
+            datetime: date.at(0, 0, 0, 0),
             precision: TimestampPrecision::Year,
         });
     }
@@ -893,47 +893,46 @@ pub fn compare_timestamps_for_before(a: &ParsedTimestamp, b: &ParsedTimestamp) -
 }
 
 /// Truncate a datetime to a specific precision
-pub fn truncate_to_precision(dt: &NaiveDateTime, precision: TimestampPrecision) -> NaiveDateTime {
-    use chrono::{Datelike, Timelike};
-
+pub fn truncate_to_precision(dt: &DateTime, precision: TimestampPrecision) -> DateTime {
     match precision {
-        TimestampPrecision::Year => NaiveDate::from_ymd_opt(dt.year(), 1, 1)
-            .and_then(|d| d.and_hms_opt(0, 0, 0))
+        TimestampPrecision::Year => Date::new(dt.year(), 1, 1)
+            .map(|d| d.at(0, 0, 0, 0))
             .unwrap_or(*dt),
-        TimestampPrecision::Month => NaiveDate::from_ymd_opt(dt.year(), dt.month(), 1)
-            .and_then(|d| d.and_hms_opt(0, 0, 0))
+        TimestampPrecision::Month => Date::new(dt.year(), dt.month(), 1)
+            .map(|d| d.at(0, 0, 0, 0))
             .unwrap_or(*dt),
-        TimestampPrecision::Day => dt.date().and_hms_opt(0, 0, 0).unwrap_or(*dt),
-        TimestampPrecision::Hour => dt
-            .with_minute(0)
-            .and_then(|d| d.with_second(0))
-            .unwrap_or(*dt),
-        TimestampPrecision::Minute => dt.with_second(0).unwrap_or(*dt),
+        TimestampPrecision::Day => dt.date().at(0, 0, 0, 0),
+        TimestampPrecision::Hour => dt.date().at(dt.hour(), 0, 0, 0),
+        TimestampPrecision::Minute => dt.date().at(dt.hour(), dt.minute(), 0, 0),
         TimestampPrecision::Second => *dt,
     }
 }
 
 /// Parse datetime string (supports various HL7 formats)
-pub fn parse_datetime(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+pub fn parse_datetime(value: &str) -> Option<jiff::Timestamp> {
     // Try YYYYMMDDHHMMSS format
     if value.len() == 14
-        && let Ok(dt) = chrono::NaiveDateTime::parse_from_str(value, "%Y%m%d%H%M%S")
+        && let Ok(dt) = DateTime::strptime("%Y%m%d%H%M%S", value)
     {
-        return Some(dt.and_utc());
+        return jiff::tz::TimeZone::UTC.to_timestamp(dt).ok();
     }
 
     // Try YYYYMMDD format
     if value.len() == 8
-        && let Ok(date) = chrono::NaiveDate::parse_from_str(value, "%Y%m%d")
+        && let Ok(date) = Date::strptime("%Y%m%d", value)
     {
-        return Some(date.and_hms_opt(0, 0, 0)?.and_utc());
+        return jiff::tz::TimeZone::UTC
+            .to_timestamp(date.at(0, 0, 0, 0))
+            .ok();
     }
 
     // Try YYYY-MM-DD format
     if value.len() == 10
-        && let Ok(date) = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        && let Ok(date) = Date::strptime("%Y-%m-%d", value)
     {
-        return Some(date.and_hms_opt(0, 0, 0)?.and_utc());
+        return jiff::tz::TimeZone::UTC
+            .to_timestamp(date.at(0, 0, 0, 0))
+            .ok();
     }
 
     None

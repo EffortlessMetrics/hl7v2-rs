@@ -558,42 +558,42 @@ fn test_truncate_to_precision() {
     // Truncate to year
     let truncated = truncate_to_precision(&full_ts.datetime, TimestampPrecision::Year);
     assert_eq!(
-        truncated.format("%Y%m%d%H%M%S").to_string(),
+        truncated.strftime("%Y%m%d%H%M%S").to_string(),
         "20230101000000"
     );
 
     // Truncate to month
     let truncated = truncate_to_precision(&full_ts.datetime, TimestampPrecision::Month);
     assert_eq!(
-        truncated.format("%Y%m%d%H%M%S").to_string(),
+        truncated.strftime("%Y%m%d%H%M%S").to_string(),
         "20230601000000"
     );
 
     // Truncate to day
     let truncated = truncate_to_precision(&full_ts.datetime, TimestampPrecision::Day);
     assert_eq!(
-        truncated.format("%Y%m%d%H%M%S").to_string(),
+        truncated.strftime("%Y%m%d%H%M%S").to_string(),
         "20230615000000"
     );
 
     // Truncate to hour
     let truncated = truncate_to_precision(&full_ts.datetime, TimestampPrecision::Hour);
     assert_eq!(
-        truncated.format("%Y%m%d%H%M%S").to_string(),
+        truncated.strftime("%Y%m%d%H%M%S").to_string(),
         "20230615140000"
     );
 
     // Truncate to minute
     let truncated = truncate_to_precision(&full_ts.datetime, TimestampPrecision::Minute);
     assert_eq!(
-        truncated.format("%Y%m%d%H%M%S").to_string(),
+        truncated.strftime("%Y%m%d%H%M%S").to_string(),
         "20230615143000"
     );
 
     // Truncate to second (no change)
     let truncated = truncate_to_precision(&full_ts.datetime, TimestampPrecision::Second);
     assert_eq!(
-        truncated.format("%Y%m%d%H%M%S").to_string(),
+        truncated.strftime("%Y%m%d%H%M%S").to_string(),
         "20230615143045"
     );
 }

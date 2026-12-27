@@ -1,6 +1,6 @@
 //! Message lifecycle and archive metadata helpers.
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::Message;
@@ -9,9 +9,9 @@ use crate::Message;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetentionPolicy {
     /// Duration to keep messages in active storage.
-    pub active_duration: Duration,
+    pub active_duration: SignedDuration,
     /// Duration to keep messages in archive before purging.
-    pub archive_duration: Duration,
+    pub archive_duration: SignedDuration,
     /// Whether to archive messages after active period.
     pub archive_after: bool,
 }
@@ -19,8 +19,8 @@ pub struct RetentionPolicy {
 impl Default for RetentionPolicy {
     fn default() -> Self {
         Self {
-            active_duration: Duration::days(90),
-            archive_duration: Duration::days(2_555),
+            active_duration: SignedDuration::from_hours(90 * 24),
+            archive_duration: SignedDuration::from_hours(2_555 * 24),
             archive_after: true,
         }
     }
@@ -47,7 +47,7 @@ pub struct LegalHold {
     /// Who placed the hold.
     pub placed_by: String,
     /// When the hold was placed.
-    pub placed_at: DateTime<Utc>,
+    pub placed_at: Timestamp,
 }
 
 /// Archive metadata for a message.
@@ -58,11 +58,11 @@ pub struct ArchiveMetadata {
     /// Current state of the message.
     pub state: MessageState,
     /// When the message was received.
-    pub received_at: DateTime<Utc>,
+    pub received_at: Timestamp,
     /// When the message was last moved or updated.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
     /// When the message should be archived, if active, or purged, if archived.
-    pub next_action_date: DateTime<Utc>,
+    pub next_action_date: Timestamp,
     /// Legal hold information.
     pub legal_hold: Option<LegalHold>,
     /// SHA-256 hash of the message content for integrity verification.
@@ -71,7 +71,7 @@ pub struct ArchiveMetadata {
 
 impl ArchiveMetadata {
     /// Check if the message can be moved to the next state.
-    pub fn can_transition(&self, now: DateTime<Utc>) -> bool {
+    pub fn can_transition(&self, now: Timestamp) -> bool {
         if let Some(ref hold) = self.legal_hold
             && hold.is_active
         {
@@ -99,7 +99,7 @@ impl MessageArchive {
     pub fn prepare_metadata(&self, message: &Message, raw_hl7: &[u8]) -> ArchiveMetadata {
         use sha2::{Digest, Sha256};
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let message_id = message
             .segments
             .iter()
@@ -125,7 +125,7 @@ impl MessageArchive {
     }
 
     /// Calculate the next state and action date for a message.
-    pub fn next_lifecycle_step(&self, metadata: &ArchiveMetadata) -> (MessageState, DateTime<Utc>) {
+    pub fn next_lifecycle_step(&self, metadata: &ArchiveMetadata) -> (MessageState, Timestamp) {
         match metadata.state {
             MessageState::Active => {
                 if self.policy.archive_after {
@@ -144,8 +144,8 @@ impl MessageArchive {
     }
 }
 
-fn add_duration(timestamp: DateTime<Utc>, duration: Duration) -> DateTime<Utc> {
-    timestamp.checked_add_signed(duration).unwrap_or(timestamp)
+fn add_duration(timestamp: Timestamp, duration: SignedDuration) -> Timestamp {
+    timestamp.checked_add(duration).unwrap_or(timestamp)
 }
 
 #[cfg(test)]
@@ -160,8 +160,8 @@ mod tests {
         let message = message_with_control_id("MSG123");
 
         let policy = RetentionPolicy {
-            active_duration: Duration::days(30),
-            archive_duration: Duration::days(365),
+            active_duration: SignedDuration::from_hours(30 * 24),
+            archive_duration: SignedDuration::from_hours(365 * 24),
             archive_after: true,
         };
 
@@ -173,13 +173,13 @@ mod tests {
         assert!(!metadata.message_hash.is_empty());
         assert_eq!(
             metadata.next_action_date,
-            add_duration(metadata.received_at, Duration::days(30))
+            add_duration(metadata.received_at, SignedDuration::from_hours(30 * 24))
         );
     }
 
     #[test]
     fn legal_hold_blocks_transition() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let metadata = ArchiveMetadata {
             message_id: "TEST".to_string(),
             state: MessageState::Active,
@@ -201,19 +201,19 @@ mod tests {
     #[test]
     fn lifecycle_transitions() {
         let policy = RetentionPolicy {
-            active_duration: Duration::days(30),
-            archive_duration: Duration::days(365),
+            active_duration: SignedDuration::from_hours(30 * 24),
+            archive_duration: SignedDuration::from_hours(365 * 24),
             archive_after: true,
         };
         let archive = MessageArchive::new(policy);
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut metadata = ArchiveMetadata {
             message_id: "TEST".to_string(),
             state: MessageState::Active,
             received_at: now,
             updated_at: now,
-            next_action_date: add_duration(now, Duration::days(30)),
+            next_action_date: add_duration(now, SignedDuration::from_hours(30 * 24)),
             legal_hold: None,
             message_hash: "hash".to_string(),
         };
@@ -222,7 +222,10 @@ mod tests {
         assert_eq!(next_state, MessageState::Archived);
         assert_eq!(
             next_date,
-            add_duration(metadata.next_action_date, Duration::days(365))
+            add_duration(
+                metadata.next_action_date,
+                SignedDuration::from_hours(365 * 24)
+            )
         );
 
         metadata.state = next_state;
@@ -246,18 +249,18 @@ mod tests {
     #[test]
     fn next_lifecycle_step_purges_directly_when_archiving_disabled() {
         let archive = MessageArchive::new(RetentionPolicy {
-            active_duration: Duration::days(30),
-            archive_duration: Duration::days(365),
+            active_duration: SignedDuration::from_hours(30 * 24),
+            archive_duration: SignedDuration::from_hours(365 * 24),
             archive_after: false,
         });
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let metadata = ArchiveMetadata {
             message_id: "TEST".to_string(),
             state: MessageState::Active,
             received_at: now,
             updated_at: now,
-            next_action_date: add_duration(now, Duration::days(30)),
+            next_action_date: add_duration(now, SignedDuration::from_hours(30 * 24)),
             legal_hold: None,
             message_hash: "hash".to_string(),
         };
@@ -270,13 +273,13 @@ mod tests {
 
     #[test]
     fn can_transition_requires_action_date_when_hold_inactive() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let metadata = ArchiveMetadata {
             message_id: "TEST".to_string(),
             state: MessageState::Active,
             received_at: now,
             updated_at: now,
-            next_action_date: add_duration(now, Duration::hours(1)),
+            next_action_date: add_duration(now, SignedDuration::from_hours(1)),
             legal_hold: Some(LegalHold {
                 is_active: false,
                 reason: "Released".to_string(),
@@ -287,18 +290,18 @@ mod tests {
         };
 
         assert!(!metadata.can_transition(now));
-        assert!(metadata.can_transition(add_duration(now, Duration::hours(1))));
+        assert!(metadata.can_transition(add_duration(now, SignedDuration::from_hours(1))));
     }
 
     #[test]
     fn serde_roundtrip_preserves_archive_metadata() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let metadata = ArchiveMetadata {
             message_id: "TEST".to_string(),
             state: MessageState::Active,
             received_at: now,
             updated_at: now,
-            next_action_date: add_duration(now, Duration::days(30)),
+            next_action_date: add_duration(now, SignedDuration::from_hours(30 * 24)),
             legal_hold: None,
             message_hash: "hash".to_string(),
         };
@@ -343,9 +346,9 @@ mod tests {
                 ArchiveMetadata {
                     message_id: String::new(),
                     state: MessageState::Purged,
-                    received_at: Utc::now(),
-                    updated_at: Utc::now(),
-                    next_action_date: Utc::now(),
+                    received_at: Timestamp::now(),
+                    updated_at: Timestamp::now(),
+                    next_action_date: Timestamp::now(),
                     legal_hold: None,
                     message_hash: String::new(),
                 }
