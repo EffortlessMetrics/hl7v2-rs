@@ -725,10 +725,6 @@ impl tonic::service::Interceptor for GrpcAuthInterceptor {
     }
 }
 
-#[expect(
-    clippy::result_large_err,
-    reason = "tonic interceptor callbacks must return tonic::Status on authentication failures"
-)]
 fn grpc_auth_interceptor(
     request: tonic::Request<()>,
     expected_key: Option<&str>,
