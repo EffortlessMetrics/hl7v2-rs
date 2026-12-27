@@ -1,6 +1,6 @@
 # Hosted CLA Assistant governance
 
-This repository uses **CLA Assistant from `cla-assistant.io`**, the hosted GitHub App. It does not use CLA Assistant Lite or repository-hosted CLA workflow code.
+This repository uses **CLA Assistant from `cla-assistant.io`**, the hosted GitHub App. It does not use CLA Assistant Lite or repository-hosted CLA workflow code. The App enforces [`CLA.md`](../../CLA.md); it does not expand the agreement, which preserves the existing `AGPL-3.0-or-later` contribution grant and does **not** add commercial relicensing rights.
 
 ## Activation state
 
@@ -10,7 +10,7 @@ This migration is staged until the hosted service is linked and proven on its pu
 
 `EffortlessMetrics/hl7v2-rs` and `EffortlessMetrics/hl7v2-rs-swarm` are linked separately to the same public Gist. The Gist contains `CLA.md` and `metadata`; its `CLA.md` must be byte-identical to the repository [`CLA.md`](../../CLA.md) in both repositories. The staged custom-field payload is retained in [`cla-assistant-metadata.json`](cla-assistant-metadata.json). The activation state, exact Gist URL and revision, and content hashes are recorded in [`cla-assistant-source.json`](cla-assistant-source.json).
 
-The required custom fields are full legal name, email address, and an acknowledgement that the signer is acting in an individual capacity and has authority to grant the stated rights.
+The required custom fields are full legal name, email address, and an acknowledgement that the signer is acting in an individual capacity and has authority to grant the stated rights. GitHub identity and signing time are recorded automatically by the authenticated signing event; contributors do not enter them manually.
 
 ## Corporate contributions
 
@@ -29,7 +29,7 @@ All ordinary pull-request, review, CI, deletion, and non-fast-forward rules rema
 
 ## Enforcement
 
-The two migration pull requests are the initial test pull requests. Each must receive a successful `license/cla` status from the hosted App. Each repository must then enforce that context through a dedicated default-branch CLA ruleset and pin its expected source to CLA Assistant. Keep each existing baseline ruleset unchanged and without new bypass actors. Each CLA-only ruleset starts with no bypass actor; add only the dedicated corporate-approval team if the corporate process described above is activated.
+The two migration pull requests are the initial test pull requests. Each must receive a successful `license/cla` status from the hosted App. Each repository must then enforce that context through a dedicated default-branch CLA ruleset, pin its expected source to CLA Assistant, and record the live GitHub App slug and `integration_id` in [`cla-assistant-source.json`](cla-assistant-source.json). Keep each existing baseline ruleset unchanged and without new bypass actors. Each CLA-only ruleset starts with no bypass actor; add only the dedicated corporate-approval team if the corporate process described above is activated.
 
 The CLA Assistant allowlist starts empty. A bot may be exempted only after its contribution path is shown to be controlled and attributable to the project. Do not use that allowlist for collaborators, organization members, or corporate contributors.
 

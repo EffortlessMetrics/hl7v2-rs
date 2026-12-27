@@ -8,7 +8,7 @@
 
 ## Checklist
 
-- [ ] I agree to the [Contributor License Agreement](../CLA.md) for this contribution.
+- [ ] Individual contributors: complete the hosted CLA Assistant signing flow for [CLA.md](../CLA.md) so `license/cla` passes (employer- or entity-owned contributions require the separate private corporate path documented in [docs/governance/cla-assistant.md](../docs/governance/cla-assistant.md)).
 - [ ] `cargo run -p xtask -- gate --check` passes locally.
 - [ ] `cargo run -p xtask -- check-lint-policy` passes.
 - [ ] `cargo run -p xtask -- check-no-panic-family` passes.
