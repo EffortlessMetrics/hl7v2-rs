@@ -200,6 +200,7 @@ protoc-bin-vendored = "3"
 name = "hl7v2-examples"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish = false
 
 [dependencies]

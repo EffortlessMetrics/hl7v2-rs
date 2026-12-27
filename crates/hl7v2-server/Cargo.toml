@@ -39,7 +39,6 @@ tracing-subscriber = { workspace = true, features = ["env-filter", "json"] }
 metrics = { workspace = true }
 metrics-exporter-prometheus = { version = "0.18.1", default-features = false, features = ["http-listener"] }
 tower_governor = { workspace = true }
-governor = "0.8"
 serde_yaml = { workspace = true }
 
 # Additional dependencies
