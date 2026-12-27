@@ -10,8 +10,12 @@ The recommended path is the Nix development shell:
 nix develop
 ```
 
-It provides Rust 1.95, `cargo-nextest`, `cargo-deny`, `cargo-audit`, `just`,
-schema tooling, and the native libraries used by repository tooling.
+It derives the pinned Rust `1.95.0` toolchain directly from
+`rust-toolchain.toml` (adding `rust-src` and `rust-analyzer` for development),
+and provides `protobuf` (`PROTOC`), `cargo-nextest`, `cargo-deny`,
+`cargo-audit`, `just`, and schema tooling. See [NIX_USAGE.md](NIX_USAGE.md) for
+explicit Nix package outputs (`nix build .#hl7v2-cli`,
+`nix build .#hl7v2-server`, `nix build .#docker`) and `nix flake check`.
 
 For a non-Nix setup, install:
 
