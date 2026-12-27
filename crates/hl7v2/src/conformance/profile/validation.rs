@@ -1046,12 +1046,17 @@ fn validate_temporal_rule(msg: &Message, rule: &TemporalRule, issues: &mut Vec<I
         .unwrap_or(TemporalTolerance::Fixed(chrono::Duration::zero()));
 
     // Shared by the search predicate and final check so the two cannot
-    // drift. `allow_equal` governs exact equality at `after`; the upper
-    // tolerance boundary itself is inclusive.
+    // drift. `allow_equal` governs equality at the tolerance deadline:
+    // strict rules require `before < after + tolerance`, while equal rules
+    // accept `before <= after + tolerance`.
     let violates = |before_time: chrono::DateTime<chrono::Utc>,
                     after_time: chrono::DateTime<chrono::Utc>| {
         let deadline = tolerance.deadline_after(after_time);
-        before_time > deadline || (!rule.allow_equal && before_time == after_time)
+        if rule.allow_equal {
+            before_time > deadline
+        } else {
+            before_time >= deadline
+        }
     };
 
     if let Some((before_value, after_value)) = first_condition_pair_matching(
