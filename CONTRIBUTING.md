@@ -32,9 +32,10 @@ contribution under **AGPL-3.0-or-later**.
 ### 1. Set Up Your Environment
 
 Follow [DEVELOPMENT.md](DEVELOPMENT.md) for detailed setup instructions.
-The Nix shell is the recommended path. Non-Nix contributors should install the
-Rust 1.95 toolchain and either `just` (`cargo install just`) or use the
-equivalent `cargo run -p xtask -- ...` commands documented there.
+The CI-verified setup uses Rust 1.95.0 (`rust-toolchain.toml`) and either
+`just` (`cargo install just`) or the equivalent `cargo run -p xtask -- ...`
+commands documented there. An optional Nix shell is also available (see
+[NIX_USAGE.md](NIX_USAGE.md); Nix CI parity is tracked in issue #264).
 
 ```bash
 # Quick start
@@ -76,8 +77,8 @@ git checkout -b docs/testing-guide
 
 **Code Style**:
 - Use `cargo fmt` for formatting (enforced in CI)
-- Follow `cargo clippy` recommendations
-- Run `cargo clippy --all` before pushing
+- Follow `cargo clippy` recommendations and the workspace no-panic policy
+- Run `cargo run -p xtask -- gate --check` before pushing
 - Aim for zero warnings
 
 **Testing**:
@@ -104,12 +105,12 @@ git checkout -b docs/testing-guide
 ```
 
 **Types**: feat, fix, docs, style, refactor, test, chore
-**Scope**: core, prof, gen, cli, network, etc.
+**Scope**: hl7v2, parser, profile, cli, server, python, docs, ci, xtask, etc.
 **Subject**: 50 chars max, present tense, no period
 
 **Examples**:
 ```
-feat(core): add bounded event queue for streaming parser
+feat(parser): add bounded event queue for streaming parser
 
 Implement BoundedEventQueue with configurable capacity to enforce
 backpressure on streaming parser. Adds --queue-capacity CLI flag
@@ -119,7 +120,7 @@ Closes #42
 ```
 
 ```
-fix(prof): detect circular profile inheritance chains
+fix(profile): detect circular profile inheritance chains
 
 Add cycle detection in load_profile_with_inheritance() to prevent
 infinite loops. Returns E_Profile_Cycle error with chain details.
@@ -185,7 +186,7 @@ Stack overflow / panic
 
 **Environment**
 - OS: Linux
-- Rust: 1.92
+- Rust: 1.95
 ```
 
 ---
@@ -258,20 +259,20 @@ See ROADMAP.md for priority details.
 ### Running Tests Locally
 
 ```bash
-# Unit tests
-cargo test --all
+# Workspace tests
+cargo +1.95.0 test --workspace --all-features --locked
 
 # Integration tests
-cargo test --all --test '*'
+cargo +1.95.0 test --test '*' --workspace --all-features
 
 # Benchmarks
-cargo bench
+cargo +1.95.0 bench -p hl7v2-bench
 
-# Coverage (with tarpaulin)
-cargo tarpaulin --all
+# Coverage (with cargo-llvm-cov, matching .github/workflows/coverage.yml)
+cargo +1.95.0 llvm-cov nextest --workspace --locked --all-features -E 'not binary(bdd_tests)'
 ```
 
-See [TESTING.md](TESTING.md) for detailed procedures.
+See [TESTING.md](TESTING.md) and [docs/ci/coverage.md](docs/ci/coverage.md) for detailed procedures.
 
 ### Test Coverage
 
@@ -286,13 +287,14 @@ See [TESTING.md](TESTING.md) for detailed procedures.
 - `tests/` directory (integration tests)
 - Or use `#[cfg(test)]` modules
 
-**Pattern**:
+**Pattern** (workspace lint policy denies `.unwrap()` / `.expect()`; return `Result`):
 ```rust
 #[test]
-fn test_feature_happy_path() {
+fn test_feature_happy_path() -> Result<(), Box<dyn std::error::Error>> {
     let input = /* ... */;
-    let result = my_function(input).unwrap();
+    let result = my_function(input)?;
     assert_eq!(result, expected);
+    Ok(())
 }
 
 #[test]
@@ -395,13 +397,9 @@ The team follows [semantic versioning](https://semver.org/):
 - **MAJOR** (2.0.0): Breaking changes
 
 **Release Process**:
-1. Update version in Cargo.toml
-2. Update CHANGELOG.md
-3. Tag release: `v1.2.0`
-4. Push to crates.io
-5. Create GitHub release
-
-Contributors don't need to handle releases; maintainers do.
+See [RELEASE_PROCESS.md](RELEASE_PROCESS.md) and
+`cargo run -p xtask -- publish-plan` for the current dependency-ordered
+release workflow. Contributors do not need to handle releases; maintainers do.
 
 ---
 

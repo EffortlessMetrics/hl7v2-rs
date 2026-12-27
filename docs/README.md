@@ -12,15 +12,18 @@ with the current sources below before reading older planning documents.
 | Current roadmap and next work | [../ROADMAP.md](../ROADMAP.md) |
 | Current blockers and issue map | [ISSUES_AND_NEXT_STEPS.md](ISSUES_AND_NEXT_STEPS.md) |
 | Support tiers and proof commands | [status/SUPPORT_TIERS.md](status/SUPPORT_TIERS.md) |
-| Contributor workflow | [../CONTRIBUTING.md](../CONTRIBUTING.md), [../DEVELOPMENT.md](../DEVELOPMENT.md) |
+| Contributor setup and local gate | [../DEVELOPMENT.md](../DEVELOPMENT.md), [../CONTRIBUTING.md](../CONTRIBUTING.md) |
+| Local testing guide and examples | [../TESTING.md](../TESTING.md) |
 | Task-focused evidence workflows | [guides/README.md](guides/README.md) |
 | Machine-readable evidence artifacts | [contracts/evidence-contract-index.md](contracts/evidence-contract-index.md), [contracts/evidence-artifact-compatibility-policy.md](contracts/evidence-artifact-compatibility-policy.md) |
 | Evidence artifact semantics and provenance | [guides/evidence-artifacts-for-operators.md](guides/evidence-artifacts-for-operators.md), [architecture/evidence-artifacts.md](architecture/evidence-artifacts.md), [architecture/evidence-provenance-versioning.md](architecture/evidence-provenance-versioning.md) |
 | JSON schemas | [../schemas/README.md](../schemas/README.md) |
 | Current Rust module and package surface | [architecture/module-map.md](architecture/module-map.md) |
 | HTTP and gRPC API usage | [API_GUIDE.md](API_GUIDE.md) |
-| CI and release validation lanes | [CI_PIPELINE.md](CI_PIPELINE.md) |
-| Release process | [../RELEASE_PROCESS.md](../RELEASE_PROCESS.md) |
+| CI routing, workflows, and nightly/deep proof | [CI_PIPELINE.md](CI_PIPELINE.md), [ci/inventory.md](ci/inventory.md), [ci/branch-protection.md](ci/branch-protection.md), [ci/test-evidence-lanes.md](ci/test-evidence-lanes.md) |
+| Coverage workflow and claim boundary | [ci/coverage.md](ci/coverage.md) |
+| Package and release proof | [../RELEASE_PROCESS.md](../RELEASE_PROCESS.md), [guides/python-testpypi-release-proof.md](guides/python-testpypi-release-proof.md), [guides/python-pypi-release.md](guides/python-pypi-release.md) |
+| Nix development shell (optional; CI parity tracked in #264) | [../NIX_USAGE.md](../NIX_USAGE.md) |
 | Lint, file, and panic-family policies | [CLIPPY_POLICY.md](CLIPPY_POLICY.md), [FILE_POLICY.md](FILE_POLICY.md), [NO_PANIC_POLICY.md](NO_PANIC_POLICY.md) |
 | Rust 1.95 / 1.5.0 rollout map | [development/RUST_1_95_ROLLOUT.md](development/RUST_1_95_ROLLOUT.md) |
 | Policy allowlist map | [POLICY_ALLOWLISTS.md](POLICY_ALLOWLISTS.md) |
@@ -155,11 +158,10 @@ for live navigation.
 
 | Historical document | Use for |
 | --- | --- |
-| [TESTING_ARCHITECTURE.md](TESTING_ARCHITECTURE.md) | Historical testing architecture narrative. Examples are updated where practical, but the rollout story predates the crate collapse. |
+| [TESTING_ARCHITECTURE.md](TESTING_ARCHITECTURE.md) | Historical testing architecture narrative from the pre-collapse 26-crate era (non-normative; current testing guide is [../TESTING.md](../TESTING.md)). |
 | [TESTING_ANALYSIS.md](TESTING_ANALYSIS.md) and [TESTING_SUMMARY.md](TESTING_SUMMARY.md) | Dated testing snapshots from the former microcrate topology. |
 | [MICROCRATE_ANALYSIS.md](MICROCRATE_ANALYSIS.md) | Historical analysis of the retired microcrate structure. |
 | [TASK_COMPLETION_SUMMARY.md](TASK_COMPLETION_SUMMARY.md) | Earlier documentation alignment receipt. |
-| [../TESTING.md](../TESTING.md) | Historical root testing guide; current gates live in `DEVELOPMENT.md` and `docs/CI_PIPELINE.md`. |
 | [../SESSION_SUMMARY.md](../SESSION_SUMMARY.md) | Historical session receipt from 2025-11-19. |
 | [plans/](plans/) and [audits/](audits/) | Historical plans and verification receipts. |
 

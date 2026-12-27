@@ -101,8 +101,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - HL7V2_HOST=0.0.0.0
-      - HL7V2_PORT=8080
+      - BIND_ADDRESS=0.0.0.0:8080
       - RUST_LOG=info
     restart: unless-stopped
 

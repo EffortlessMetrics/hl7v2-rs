@@ -4,23 +4,20 @@ Get up and running with `hl7v2-rs` development.
 
 ## Prerequisites
 
-The recommended path is the Nix development shell:
+The CI-verified setup path uses the checked-in `rust-toolchain.toml` (Rust
+`1.95.0` with `rustfmt` and Clippy) and `xtask`:
 
-```bash
-nix develop
-```
-
-It provides Rust 1.95, `cargo-nextest`, `cargo-deny`, `cargo-audit`, `just`,
-schema tooling, and the native libraries used by repository tooling.
-
-For a non-Nix setup, install:
-
-- Rust 1.95 with `rustfmt` and Clippy, or use the checked-in
-  `rust-toolchain.toml`.
+- Rust `1.95.0` with `rustfmt` and Clippy (automatically selected by `rustup`
+  from `rust-toolchain.toml`).
 - `just`, if you want to run the documented short commands:
   `cargo install just`.
-- Optional quality tools used by the local workflow:
+- Optional quality tools used by local workflows:
   `cargo install cargo-nextest cargo-deny cargo-audit`.
+
+An optional Nix development shell (`nix develop`) is also provided via
+`flake.nix` for convenience, though GitHub Actions CI does not currently run
+Nix builds or `nix flake check` (flake/CI parity is tracked in issue #264; see
+[NIX_USAGE.md](NIX_USAGE.md)).
 
 The checked-in `.editorconfig` keeps editor defaults aligned with repository
 formatting: UTF-8, LF line endings, final newlines, rustfmt-compatible Rust
@@ -43,15 +40,13 @@ install the platform packages before retrying:
 
 ### 1. Setup Environment
 
-We use Nix for a reproducible development environment. If you have Nix
-installed with flakes enabled:
+Ensure Rust `1.95.0` is active (via `rustup` reading `rust-toolchain.toml`), or
+optionally enter the Nix development shell if you have Nix with flakes enabled
+(note: Nix CI parity is tracked under issue #264):
 
 ```bash
 nix develop
 ```
-
-This shell includes the expected Rust, Cargo, `cargo-nextest`, `cargo-deny`,
-and `just` tooling.
 
 ### 2. Repository Setup
 
@@ -151,7 +146,10 @@ Integration tests live in `tests/` directories within retained crates.
 End-to-end tests involving the CLI and network are in
 `crates/hl7v2-e2e-tests`.
 
-## ADRs
+## Related Guides
 
-All major technical decisions are documented in `docs/adr/`. Review them before
-proposing significant architectural changes.
+- [Testing Guide](TESTING.md) — unit, integration, BDD, property, benchmark, and coverage commands
+- [CI Pipeline](docs/CI_PIPELINE.md) — GitHub Actions workflows, routed lanes, and local equivalents
+- [Coverage Policy](docs/ci/coverage.md) — `cargo-llvm-cov` workflow and claim boundaries
+- [Nix Usage](NIX_USAGE.md) — optional Nix flake shell and current CI-parity status (#264)
+- [ADRs](docs/adr/) — durable architecture decisions; review them before proposing significant architectural changes

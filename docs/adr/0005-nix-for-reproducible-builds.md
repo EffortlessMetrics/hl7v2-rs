@@ -1,6 +1,6 @@
 # ADR-0005: Nix for Reproducible Builds
 
-**Status**: Accepted
+**Status**: Accepted *(Implementation/CI parity tracked in issue #264: active GitHub Actions CI does not currently run `nix build` or `nix flake check`; see [NIX_USAGE.md](../../NIX_USAGE.md) and [CI_PIPELINE.md](../CI_PIPELINE.md) for current CI truth.)*
 
 **Date**: 2025-11-19
 
