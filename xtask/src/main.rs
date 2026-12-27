@@ -11714,7 +11714,7 @@ spec:
             .ok_or_else(|| anyhow!("hl7v2 should be present in workspace packages"))?
             .clone();
         let unclassified_name = "hl7v2-unclassified-test".to_string();
-        unclassified.name = unclassified_name.clone();
+        unclassified.name = unclassified_name.parse()?;
         packages.insert(unclassified_name.clone(), unclassified);
 
         let error = match ensure_publishable_workspace_packages_are_classified(&packages) {
