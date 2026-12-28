@@ -1,6 +1,16 @@
 # Nix Flake Usage Guide
 
-This project uses [Nix flakes](https://nixos.wiki/wiki/Flakes) for reproducible builds and development environments.
+This project provides an optional [Nix flake](https://nixos.wiki/wiki/Flakes)
+(`flake.nix`) for local development shells and Nix-based package builds.
+
+> [!NOTE]
+> **Current CI status (tracked in issue #264):** GitHub Actions CI does not
+> currently run `nix build` or `nix flake check`. The active CI-verified
+> toolchain is Rust `1.95.0` pinned in `rust-toolchain.toml` (whereas
+> `flake.nix` currently selects `rust-bin.stable.latest`). Do not treat Nix
+> outputs as proven CI-parity or bit-for-bit release receipts until #264 lands.
+> For the CI-verified local workflow, see [DEVELOPMENT.md](DEVELOPMENT.md) and
+> [docs/CI_PIPELINE.md](docs/CI_PIPELINE.md).
 
 ## Prerequisites
 
@@ -181,35 +191,10 @@ and it restages files after lint fixes. Run `just setup` (or
 
 ## CI/CD Integration
 
-### GitHub Actions
-
-```yaml
-- name: Setup Nix
-  uses: cachix/install-nix-action@v22
-  with:
-    extra_nix_config: |
-      experimental-features = nix-command flakes
-
-- name: Build
-  run: nix build
-
-- name: Run checks
-  run: nix flake check
-```
-
-### GitLab CI
-
-```yaml
-image: nixos/nix:latest
-
-before_script:
-  - nix --version
-
-build:
-  script:
-    - nix build
-    - nix flake check
-```
+Active repository CI workflows under `.github/workflows/` currently use
+`dtolnay/rust-toolchain@v1` rather than Nix; aligning and validating Nix in CI
+is tracked under issue #264. For ad-hoc Nix evaluation locally or in external
+pipelines, use `nix build` and `nix flake check`.
 
 ## Advanced Usage
 
@@ -232,10 +217,11 @@ Now `cd`-ing into the directory automatically loads the Nix environment.
 
 ### Custom Rust Version
 
-To use a specific Rust version, edit `flake.nix`:
+To pin a specific Rust version in `flake.nix` (for example the workspace MSRV
+`1.95.0`):
 
 ```nix
-rustToolchain = pkgs.rust-bin.stable."1.91.0".default.override {
+rustToolchain = pkgs.rust-bin.stable."1.95.0".default.override {
   extensions = [ "rust-src" "rust-analyzer" "clippy" "rustfmt" ];
 };
 ```
@@ -303,30 +289,16 @@ nix-collect-garbage --delete-older-than 7d
 nix-collect-garbage -d
 ```
 
-## Benefits
+## Goals And Current Limits
 
-### For Developers
-
-✅ **Instant setup**: `nix develop` provides complete environment
-✅ **Reproducible**: Same environment on all machines
-✅ **Isolated**: No global package pollution
-✅ **Versioned**: Environment defined in version control
-✅ **Fast iterations**: Cached builds across team
-
-### For CI/CD
-
-✅ **Binary caching**: Shared cache across builds
-✅ **Deterministic**: Bit-for-bit reproducible builds
-✅ **Cacheable**: Nix cache can be shared via Cachix
-✅ **Fast**: Only rebuild what changed
-✅ **Auditable**: Cryptographic hashes for all dependencies
-
-### For Production
-
-✅ **Minimal images**: Docker images only contain runtime dependencies
-✅ **Layered caching**: Optimal Docker layer structure
-✅ **No runtime surprises**: Same dependencies as dev/CI
-✅ **Security**: Clear dependency provenance
+- **Local convenience:** `nix develop` bundles Rust, Cargo extensions, schema
+  tools, and infrastructure utilities in an isolated shell without modifying
+  global host packages.
+- **Locked inputs:** `flake.lock` pins nixpkgs and `rust-overlay` revisions in
+  version control.
+- **Current boundary:** CI parity (`nix flake check` vs. `.github/workflows/ci.yml`),
+  Rust `1.95.0` alignment, and Nix container runtime validation are tracked in
+  issue #264 and are not yet part of the active CI proof graph.
 
 ## References
 

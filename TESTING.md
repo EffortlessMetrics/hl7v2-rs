@@ -6,11 +6,13 @@ Comprehensive testing procedures for hl7v2-rs development.
 
 ## Test Targets for v1.5.0
 
-The current workspace is Rust 1.95 and version `1.5.0`. The public Rust
-product graph is `hl7v2`, `hl7v2-cli`, and `hl7v2-server`; `hl7v2-python` is
-a binding backend for the public Python `hl7v2` package. Historical crates such
-as `hl7v2-core`, `hl7v2-prof`, and `hl7v2-gen` are no longer the current
-workspace surface.
+The current workspace is Rust 1.95 and version `1.5.0` across eight members
+(`hl7v2`, `hl7v2-cli`, `hl7v2-server`, `hl7v2-python`, `hl7v2-bench`,
+`hl7v2-e2e-tests`, `hl7v2-test-utils`, and `xtask`). The public Rust product
+graph is `hl7v2`, `hl7v2-cli`, and `hl7v2-server`; `hl7v2-python` is a binding
+backend for the public Python `hl7v2` package. Former microcrates from the
+pre-collapse layout are no longer part of the workspace surface (see
+[docs/architecture/module-map.md](docs/architecture/module-map.md)).
 
 | Surface | Target | Current evidence |
 |-----------|--------|------------------|
@@ -154,44 +156,68 @@ tests/
 
 ### Example
 
+All tests must comply with the workspace panic-free lint policy
+(`unwrap_used = "deny"`, `expect_used = "deny"` in `Cargo.toml`; see
+[docs/NO_PANIC_POLICY.md](docs/NO_PANIC_POLICY.md)). Prefer returning
+`Result<(), Box<dyn std::error::Error>>` and using `?` or helpers from
+`hl7v2-test-utils`:
+
 ```rust
 // tests/parse_integration.rs
 
-use hl7v2::parse;
+use hl7v2::{parse, write};
+use hl7v2_test_utils::{MessageBuilder, SampleMessages, assert_hl7_roundtrips};
 
 #[test]
-fn test_full_parse_workflow() {
-    let input = include_bytes!("../test_data/sample.hl7");
-    let msg = parse(input).unwrap();
+fn test_full_parse_workflow() -> Result<(), Box<dyn std::error::Error>> {
+    let input = SampleMessages::adt_a01();
+    let msg = parse(input.as_bytes())?;
 
-    assert_eq!(msg.segments.len(), 5);
     assert_eq!(msg.delims.field, b'|');
-
-    // Verify parsed content
-    let pid = &msg.segments[1];
-    assert_eq!(pid.id, [b'P', b'I', b'D']);
+    assert_hl7_roundtrips(input.as_bytes());
+    Ok(())
 }
 
 #[test]
-fn test_parse_validates_round_trip() {
-    let original = include_bytes!("../test_data/sample.hl7");
-    let msg = parse(original).unwrap();
-    let serialized = hl7v2::write(&msg);
+fn test_builder_round_trip() -> Result<(), Box<dyn std::error::Error>> {
+    let original = MessageBuilder::new()
+        .with_msh("SEND", "FAC", "RECV", "FAC", "ADT", "A01")
+        .with_pid("MRN123", "Doe", "John")
+        .build_bytes();
 
-    let msg2 = parse(&serialized).unwrap();
-    assert_eq!(msg, msg2);
+    let msg = parse(&original)?;
+    let serialized = write(&msg);
+    let reparsed = parse(serialized.as_bytes())?;
+    assert_eq!(msg, reparsed);
+    Ok(())
 }
 ```
 
 ---
 
-## Property-Based Testing
+## BDD, Property, Fuzz, Snapshot, and Evidence Tests
 
-Use `proptest` for generating random test cases:
+### BDD Tests
+
+Active Cucumber BDD test targets live in `hl7v2-cli` and `hl7v2-server` and run
+in the CI `standard` job:
 
 ```bash
-# Add proptest as dev dependency
-cargo add proptest --dev -p hl7v2
+cargo +1.95.0 test --test bdd_tests -p hl7v2-cli
+cargo +1.95.0 test --test bdd_tests -p hl7v2-server
+```
+
+### Property-Based Testing
+
+Property tests live in `property_tests` modules inside `crates/hl7v2` (not a
+separate integration test binary). Run them with:
+
+```bash
+# Limited cases (matching ci.yml standard job)
+PROPTEST_CASES=100 cargo +1.95.0 test -p hl7v2 --all-features property_tests
+
+# Extended cases (matching ci.yml extended job)
+PROPTEST_CASES=1000 cargo +1.95.0 test -p hl7v2 --all-features property_tests
 ```
 
 ```rust
@@ -201,55 +227,42 @@ proptest! {
     #[test]
     fn prop_parse_doesnt_panic(input in ".*") {
         // Parse should never panic on arbitrary input
-        let _ = parse(input.as_bytes());
-    }
-
-    #[test]
-    fn prop_round_trip(delim in '[|^~\\\\&]') {
-        let msg = Message { delims: Delims::default(), .. };
-        let serialized = write(&msg);
-        let parsed = parse(&serialized);
-
-        prop_assert!(parsed.is_ok());
+        let _ = hl7v2::parse(input.as_bytes());
     }
 }
 ```
+
+### Fuzzing, Snapshots, and Evidence Contracts
+
+- **Fuzzing:** `.github/workflows/nightly.yml` checks `cargo fuzz list` for
+  targets (`parser`, `value_source`, `mllp_codec`, `escape`) and skips targets
+  when no `fuzz/` harness is checked in.
+- **Golden / Evidence Contracts:** `insta` is not currently a workspace
+  dependency. Golden evidence contract verification uses checked-in fixtures
+  under `fixtures/evidence/` and:
+  ```bash
+  cargo +1.95.0 run -p xtask -- evidence-schema-check
+  ```
 
 ---
 
 ## Coverage Measurement
 
-### Using tarpaulin
+CI runs `cargo-llvm-cov` with `cargo-nextest` in the dedicated routed
+`.github/workflows/coverage.yml` workflow (excluding `bdd_tests`, which use a
+custom Cucumber harness).
 
-```bash
-# Install (first time only)
-cargo install cargo-tarpaulin
-
-# Generate HTML coverage report
-cargo tarpaulin --all --out Html
-
-# Generate with specific output format
-cargo tarpaulin --all --out Lcov --output-dir target/coverage
-cargo tarpaulin --all --out Xml
-
-# Coverage for specific crate
-cargo tarpaulin -p hl7v2 --out Html
-
-# With minimum coverage threshold
-cargo tarpaulin --all --timeout 600 --fail-under 90
-```
-
-### Using llvm-cov
+### Using `cargo-llvm-cov` (matches CI)
 
 ```bash
 # Install
-cargo install cargo-llvm-cov
+cargo install cargo-llvm-cov cargo-nextest
 
-# Generate coverage
-cargo llvm-cov --all --html
+# Generate coverage summary in terminal
+cargo +1.95.0 llvm-cov nextest --workspace --locked --all-features -E 'not binary(bdd_tests)'
 
-# Show in terminal
-cargo llvm-cov --all
+# Generate HTML coverage report
+cargo +1.95.0 llvm-cov --workspace --all-features --html
 ```
 
 ### CI/CD Coverage
@@ -266,25 +279,25 @@ coverage workflow and claim boundaries.
 ### Run Benchmarks
 
 ```bash
-# Run all benchmarks
-cargo bench --all
+# Run all benchmarks in the workspace benchmark harness
+cargo +1.95.0 bench -p hl7v2-bench
 
-# Run specific benchmark
-cargo bench -- parsing_small
+# Bounded smoke run (matching ci.yml benchmarks job)
+cargo +1.95.0 bench -p hl7v2-bench -- --sample-size 10 --warm-up-time 1 --measurement-time 1 --noplot
 
-# Run with unstable output format
-cargo bench --bench parsing -- --verbose
+# Run specific benchmark target
+cargo +1.95.0 bench -p hl7v2-bench --bench parsing
 
 # Create baseline for comparison
-cargo bench -- --save-baseline before_optimization
+cargo +1.95.0 bench -p hl7v2-bench -- --save-baseline before_optimization
 
 # Compare against baseline
-cargo bench -- --baseline before_optimization
+cargo +1.95.0 bench -p hl7v2-bench -- --baseline before_optimization
 ```
 
 ### Writing Benchmarks
 
-Location: `crates/*/benches/*.rs`
+Location: `crates/hl7v2-bench/benches/*.rs`
 
 ```rust
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
@@ -412,25 +425,14 @@ mod tests {
 ### Test Fixtures
 
 ```rust
-fn sample_message() -> &'static [u8] {
-    b"MSH|^~\\&|SENDER|FAC|RECEIVER|FAC|20230101||ADT^A01|123|P|2.5"
-}
-
-fn sample_profile() -> Profile {
-    Profile {
-        message_structure: "ADT^A01".to_string(),
-        version: "2.5".to_string(),
-        // ...
-    }
-}
+use hl7v2::{conformance::validate_message, parse};
+use hl7v2_test_utils::SampleMessages;
 
 #[test]
-fn test_with_fixtures() {
-    let msg = parse(sample_message()).unwrap();
-    let profile = sample_profile();
-
-    let issues = validate(&msg, &profile);
-    assert!(issues.is_empty());
+fn test_with_fixtures() -> Result<(), Box<dyn std::error::Error>> {
+    let msg = parse(SampleMessages::adt_a01().as_bytes())?;
+    assert!(!msg.segments.is_empty());
+    Ok(())
 }
 ```
 
@@ -547,9 +549,15 @@ test_data/
 
 ### Include Test Data
 
+Prefer `hl7v2_test_utils::SampleMessages` for shared HL7 fixtures, or load
+checked-in files from `test_data/` without `.unwrap()`:
+
 ```rust
-let data = include_bytes!("../../test_data/valid/oru_r01.hl7");
-let msg = parse(data).unwrap();
+use hl7v2::parse;
+use hl7v2_test_utils::SampleMessages;
+
+let data = SampleMessages::oru_r01();
+let msg = parse(data.as_bytes())?;
 ```
 
 ### Generating Test Data
@@ -558,7 +566,7 @@ let msg = parse(data).unwrap();
 # Using the CLI
 cargo +1.95.0 run -p hl7v2-cli -- gen --template test_data/test_template.yaml --count 10 --seed 42 --out target/generated-hl7
 
-# Or programmatically in tests
+# Or programmatically in tests (inside a Result-returning test)
 use hl7v2::synthetic::template::{generate, Template};
 use std::collections::HashMap;
 
@@ -571,7 +579,7 @@ let template = Template {
     ],
     values: HashMap::new(),
 };
-let messages = generate(&template, 42, 10).unwrap();
+let messages = generate(&template, 42, 10)?;
 ```
 
 ---

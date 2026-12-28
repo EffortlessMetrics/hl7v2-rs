@@ -3609,6 +3609,7 @@ fn check_doc_links_with_inventory(
     inventory: &DocLinkInventory,
 ) -> Result<DocLinkCheckStats> {
     let mut missing = Vec::new();
+    let mut drift = Vec::new();
     let mut checked_links = 0usize;
 
     for path in &inventory.markdown_files {
@@ -3632,6 +3633,7 @@ fn check_doc_links_with_inventory(
                 }
             }
         }
+        check_current_doc_drift(&rel, &text, &inventory.target_paths, &mut drift);
     }
 
     if !missing.is_empty() {
@@ -3650,10 +3652,253 @@ fn check_doc_links_with_inventory(
         ));
     }
 
+    if !drift.is_empty() {
+        for item in drift.iter().take(40) {
+            eprintln!("doc-drift: {item}");
+        }
+        if drift.len() > 40 {
+            eprintln!(
+                "doc-drift: ... and {} more current-doc drift finding(s)",
+                drift.len().saturating_sub(40)
+            );
+        }
+        return Err(anyhow!(
+            "{} current-doc drift finding(s) detected",
+            drift.len()
+        ));
+    }
+
     Ok(DocLinkCheckStats {
         markdown_files: inventory.markdown_files.len(),
         checked_links,
     })
+}
+
+const RETIRED_WORKSPACE_PACKAGES: &[&str] = &[
+    "hl7v2-core",
+    "hl7v2-model",
+    "hl7v2-escape",
+    "hl7v2-mllp",
+    "hl7v2-network",
+    "hl7v2-path",
+    "hl7v2-query",
+    "hl7v2-json",
+    "hl7v2-parser",
+    "hl7v2-writer",
+    "hl7v2-normalize",
+    "hl7v2-batch",
+    "hl7v2-stream",
+    "hl7v2-prof",
+    "hl7v2-validation",
+    "hl7v2-datatype",
+    "hl7v2-datetime",
+    "hl7v2-ack",
+    "hl7v2-faker",
+    "hl7v2-corpus",
+    "hl7v2-template",
+    "hl7v2-template-values",
+    "hl7v2-gen",
+    "hl7v2-redact",
+    "hl7v2-lifecycle",
+    "hl7v2-guard",
+];
+
+const OBSOLETE_ACTION_REFS: &[&str] = &[
+    "actions/checkout@v1",
+    "actions/checkout@v2",
+    "actions/checkout@v3",
+    "actions/checkout@v4",
+    "actions/checkout@v5",
+    "actions/setup-python@v1",
+    "actions/setup-python@v2",
+    "actions/setup-python@v3",
+    "actions/setup-python@v4",
+    "actions/setup-python@v5",
+    "actions/setup-node@v1",
+    "actions/setup-node@v2",
+    "actions/setup-node@v3",
+    "actions/setup-node@v4",
+    "actions/setup-node@v5",
+    "actions/setup-go@v1",
+    "actions/setup-go@v2",
+    "actions/setup-go@v3",
+    "actions/setup-go@v4",
+    "actions/setup-go@v5",
+    "actions/upload-artifact@v1",
+    "actions/upload-artifact@v2",
+    "actions/upload-artifact@v3",
+    "actions/download-artifact@v1",
+    "actions/download-artifact@v2",
+    "actions/download-artifact@v3",
+    "codecov/codecov-action@v1",
+    "codecov/codecov-action@v2",
+    "codecov/codecov-action@v3",
+    "codecov/codecov-action@v4",
+    "codecov/codecov-action@v5",
+    "dtolnay/rust-toolchain@master",
+];
+
+const OBSOLETE_SERVER_ENV_VARS: &[&str] = &[
+    "HL7V2_HOST",
+    "HL7V2_PORT",
+    "HL7V2_BIND",
+    "HL7_API_KEY",
+    "HL7_CONFIG",
+];
+
+fn is_historical_or_exempt_doc(rel: &str, text: &str) -> bool {
+    const EXEMPT_PREFIXES: &[&str] = &[
+        "docs/audits/",
+        "docs/plans/",
+        "docs/governance/",
+        "docs/releases/",
+        "docs/proposals/",
+        "docs/adr/",
+        "plans/",
+        ".hl7v2/",
+        ".qoder/",
+    ];
+    const EXEMPT_FILES: &[&str] = &[
+        "docs/TESTING_ARCHITECTURE.md",
+        "docs/TESTING_ANALYSIS.md",
+        "docs/TESTING_SUMMARY.md",
+        "docs/MICROCRATE_ANALYSIS.md",
+        "docs/TASK_COMPLETION_SUMMARY.md",
+        "SESSION_SUMMARY.md",
+        "CHANGELOG.md",
+        "THIRD_PARTY_NOTICES.md",
+    ];
+
+    if EXEMPT_PREFIXES.iter().any(|prefix| rel.starts_with(prefix)) || EXEMPT_FILES.contains(&rel) {
+        return true;
+    }
+
+    text.lines().take(15).any(|line| {
+        line.contains("doc-drift: exempt")
+            || line.contains("**Status:** Historical")
+            || line.contains("Status: Historical")
+    })
+}
+
+fn is_strict_contributor_guide(rel: &str) -> bool {
+    matches!(
+        rel,
+        "DEVELOPMENT.md"
+            | "TESTING.md"
+            | "CONTRIBUTING.md"
+            | "NIX_USAGE.md"
+            | "docs/CI_PIPELINE.md"
+    ) || rel.starts_with("docs/ci/")
+        || rel.starts_with("docs/guides/")
+}
+
+fn contains_token(line: &str, needle: &str) -> bool {
+    let mut rest = line;
+    while let Some(pos) = rest.find(needle) {
+        let before = rest.get(..pos).and_then(|s| s.chars().next_back());
+        let after = rest
+            .get(pos.saturating_add(needle.len())..)
+            .and_then(|s| s.chars().next());
+        let left_ok = before.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+        let right_ok = after.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+        if left_ok && right_ok {
+            return true;
+        }
+        let Some(next_rest) = rest.get(pos.saturating_add(needle.len())..) else {
+            break;
+        };
+        rest = next_rest;
+    }
+    false
+}
+
+fn check_current_doc_drift(
+    rel: &str,
+    text: &str,
+    target_paths: &BTreeSet<String>,
+    drift: &mut Vec<String>,
+) {
+    if is_historical_or_exempt_doc(rel, text) {
+        return;
+    }
+
+    let strict_guide = is_strict_contributor_guide(rel);
+
+    for (idx, line) in text.lines().enumerate() {
+        let line_no = idx.saturating_add(1);
+
+        // 1. Obsolete / missing local workflow filenames (skip external URLs and cross-repo refs)
+        let mut scan = line;
+        while let Some(pos) = scan.find(".github/workflows/") {
+            let prefix_token = scan
+                .get(..pos)
+                .unwrap_or("")
+                .rsplit(|c: char| {
+                    c.is_whitespace() || matches!(c, '(' | '[' | '`' | '"' | '\'' | '<' | '=')
+                })
+                .next()
+                .unwrap_or("");
+            let is_local_workflow_ref = prefix_token.is_empty()
+                || prefix_token == "./"
+                || prefix_token
+                    .split('/')
+                    .all(|segment| segment.is_empty() || segment == "." || segment == "..");
+            if is_local_workflow_ref {
+                let Some(tail) = scan.get(pos..) else {
+                    break;
+                };
+                let candidate: String = tail
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_'))
+                    .collect();
+                let workflow_path = candidate.trim_end_matches('.');
+                if (workflow_path.ends_with(".yml") || workflow_path.ends_with(".yaml"))
+                    && !target_paths.contains(workflow_path)
+                {
+                    drift.push(format!(
+                        "{rel}:{line_no} references missing or obsolete workflow `{workflow_path}`"
+                    ));
+                }
+            }
+            let advance = pos.saturating_add(".github/workflows/".len());
+            let Some(next_scan) = scan.get(advance..) else {
+                break;
+            };
+            scan = next_scan;
+        }
+
+        // 2. Obsolete GitHub Actions major versions
+        for action in OBSOLETE_ACTION_REFS {
+            if contains_token(line, action) {
+                drift.push(format!(
+                    "{rel}:{line_no} references obsolete GitHub Action version `{action}`"
+                ));
+            }
+        }
+
+        // 3. Obsolete server environment variables
+        for env_var in OBSOLETE_SERVER_ENV_VARS {
+            if contains_token(line, env_var) {
+                drift.push(format!(
+                    "{rel}:{line_no} references obsolete server environment variable `{env_var}`"
+                ));
+            }
+        }
+
+        // 4. Retired workspace package names
+        for pkg in RETIRED_WORKSPACE_PACKAGES {
+            let underscored = pkg.replace('-', "_");
+            let executable_hit = line.contains(&format!("-p {pkg}"))
+                || line.contains(&format!("crates/{pkg}"))
+                || line.contains(&format!("{pkg} ="))
+                || line.contains(&format!("use {underscored}::"));
+            if executable_hit || (strict_guide && contains_token(line, pkg)) {
+                drift.push(format!(
+                    "{rel}:{line_no} references retired workspace package `{pkg}`"
+                ));
+            }
+        }
+    }
 }
 
 fn git_doc_link_inventory(root: &Path) -> Result<DocLinkInventory> {
@@ -13393,6 +13638,64 @@ bindings = "pyo3"
             .contains("1 Markdown local link(s) point at missing files")
         {
             return Err(anyhow!("unexpected error: {err}"));
+        }
+        remove_doc_link_temp_root(&root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn check_doc_links_detects_current_doc_drift_and_exempts_historical_docs() -> Result<()> {
+        let root = doc_link_temp_root("drift")?;
+        fs::create_dir_all(root.join(".github/workflows"))?;
+        fs::create_dir_all(root.join("docs/audits"))?;
+        fs::write(root.join(".github/workflows/ci.yml"), "name: CI\n")?;
+        fs::write(
+            root.join("docs/audits/historical.md"),
+            "Used `hl7v2-core`, `.github/workflows/old.yml`, `actions/checkout@v4`, and `HL7V2_PORT`.\n",
+        )?;
+        fs::write(
+            root.join("docs/TESTING_ARCHITECTURE.md"),
+            "**Status:** Historical Design Document\n`-p hl7v2-core` `HL7V2_HOST`\n",
+        )?;
+        fs::write(
+            root.join("docs/custom-historical.md"),
+            "<!-- doc-drift: exempt -->\n`HL7V2_PORT` `actions/checkout@v3`\n",
+        )?;
+
+        // Historical/exempt docs pass cleanly
+        check_doc_links_at(&root)?;
+
+        // Valid external workflow URLs and cross-repo reusable workflow refs pass cleanly
+        fs::write(
+            root.join("README.md"),
+            concat!(
+                "See [upstream](https://github.com/example/ci-templates/blob/main/.github/workflows/reusable.yml).\n",
+                "Uses `example/ci-templates/.github/workflows/reusable.yml@v1`.\n",
+                "Local: `.github/workflows/ci.yml` and `./.github/workflows/ci.yml`.\n",
+            ),
+        )?;
+        check_doc_links_at(&root)?;
+
+        // Current contributor guide with all 4 drift categories fails
+        fs::write(
+            root.join("TESTING.md"),
+            concat!(
+                "Run `-p hl7v2-validation`.\n",
+                "See `.github/workflows/removed.yml`.\n",
+                "Uses `actions/checkout@v4`.\n",
+                "Set `HL7V2_PORT=8080`.\n",
+            ),
+        )?;
+
+        let err = check_doc_links_at(&root)
+            .err()
+            .ok_or_else(|| anyhow!("current doc drift should fail"))?;
+
+        if !err
+            .to_string()
+            .contains("4 current-doc drift finding(s) detected")
+        {
+            return Err(anyhow!("unexpected drift error: {err}"));
         }
         remove_doc_link_temp_root(&root)?;
         Ok(())
