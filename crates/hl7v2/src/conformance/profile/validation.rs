@@ -950,8 +950,131 @@ fn validate_hl7_table(msg: &Message, table: &HL7Table, profile: &Profile, issues
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TemporalTolerance {
+    /// Exact elapsed-time tolerance.
+    Fixed(jiff::SignedDuration),
+    /// Calendar-year tolerance, preserving month/day/time where possible.
+    CalendarYears(u32),
+}
+
+impl TemporalTolerance {
+    pub(super) fn deadline_after(self, after: jiff::Timestamp) -> jiff::Timestamp {
+        match self {
+            Self::Fixed(duration) => after.checked_add(duration).unwrap_or(jiff::Timestamp::MAX),
+            Self::CalendarYears(years) => {
+                let dt = jiff::tz::TimeZone::UTC.to_datetime(after);
+                let Ok(years) = i16::try_from(years) else {
+                    return jiff::Timestamp::MAX;
+                };
+                let Some(target_year) = dt.year().checked_add(years) else {
+                    return jiff::Timestamp::MAX;
+                };
+
+                if let Ok(target_dt) = jiff::civil::DateTime::new(
+                    target_year,
+                    dt.month(),
+                    dt.day(),
+                    dt.hour(),
+                    dt.minute(),
+                    dt.second(),
+                    dt.subsec_nanosecond(),
+                ) {
+                    return jiff::tz::TimeZone::UTC
+                        .to_timestamp(target_dt)
+                        .unwrap_or(jiff::Timestamp::MAX);
+                }
+
+                // Clamp leap day to the last valid day of February in
+                // a non-leap target year while preserving the time.
+                if dt.month() == 2
+                    && dt.day() == 29
+                    && let Ok(target_dt) = jiff::civil::DateTime::new(
+                        target_year,
+                        2,
+                        28,
+                        dt.hour(),
+                        dt.minute(),
+                        dt.second(),
+                        dt.subsec_nanosecond(),
+                    )
+                {
+                    return jiff::tz::TimeZone::UTC
+                        .to_timestamp(target_dt)
+                        .unwrap_or(jiff::Timestamp::MAX);
+                }
+
+                jiff::Timestamp::MAX
+            }
+        }
+    }
+}
+
+/// Parse a temporal tolerance such as `30s`, `5m`, `2h`, `1d`, or `1y`.
+///
+/// Seconds, minutes, hours, and days are exact elapsed durations. Years
+/// are calendar years so shipped rules such as `1y` and `150y` retain
+/// their stated meaning across leap years; February 29 clamps to
+/// February 28 when the target year is not a leap year.
+///
+/// The grammar is a non-negative ASCII integer followed by one unit
+/// character (`s`, `m`, `h`, `d`, or `y`). Returns `None` for malformed
+/// or overflowing values.
+pub(super) fn parse_tolerance(raw: &str) -> Option<TemporalTolerance> {
+    // Split off the final character rather than a byte so malformed
+    // multibyte suffixes cannot create an invalid UTF-8 boundary.
+    let mut chars = raw.trim().chars();
+    let unit = chars.next_back()?;
+    let amount_text = chars.as_str();
+    if amount_text.is_empty() || !amount_text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+
+    if unit == 'y' {
+        return amount_text
+            .parse::<u32>()
+            .ok()
+            .map(TemporalTolerance::CalendarYears);
+    }
+
+    let amount = amount_text.parse::<i64>().ok()?;
+    let secs = match unit {
+        's' => Some(amount),
+        'm' => amount.checked_mul(60),
+        'h' => amount.checked_mul(3_600),
+        'd' => amount.checked_mul(86_400),
+        _ => None,
+    }?;
+    Some(TemporalTolerance::Fixed(jiff::SignedDuration::from_secs(
+        secs,
+    )))
+}
+
 /// Validate temporal rule (date/time relationships)
 fn validate_temporal_rule(msg: &Message, rule: &TemporalRule, issues: &mut Vec<Issue>) {
+    // A configured tolerance widens the allowed window: `before` may be up to
+    // `tolerance` later than `after` and still be compliant. A malformed
+    // value does not widen runtime acceptance; profile lint reports the
+    // configuration error separately.
+    let tolerance = rule
+        .tolerance
+        .as_deref()
+        .and_then(parse_tolerance)
+        .unwrap_or(TemporalTolerance::Fixed(jiff::SignedDuration::ZERO));
+
+    // Shared by the search predicate and final check so the two cannot
+    // drift. `allow_equal` governs equality at the tolerance deadline:
+    // strict rules require `before < after + tolerance`, while equal rules
+    // accept `before <= after + tolerance`.
+    let violates = |before_time: jiff::Timestamp, after_time: jiff::Timestamp| {
+        let deadline = tolerance.deadline_after(after_time);
+        if rule.allow_equal {
+            before_time > deadline
+        } else {
+            before_time >= deadline
+        }
+    };
+
     if let Some((before_value, after_value)) = first_condition_pair_matching(
         msg,
         &rule.before,
@@ -963,11 +1086,7 @@ fn validate_temporal_rule(msg: &Message, rule: &TemporalRule, issues: &mut Vec<I
                 return true;
             };
 
-            if rule.allow_equal {
-                before_time > after_time
-            } else {
-                before_time >= after_time
-            }
+            violates(before_time, after_time)
         },
     ) {
         let (Some(before_time), Some(after_time)) =
@@ -984,13 +1103,7 @@ fn validate_temporal_rule(msg: &Message, rule: &TemporalRule, issues: &mut Vec<I
             return;
         };
 
-        let is_valid = if rule.allow_equal {
-            before_time <= after_time
-        } else {
-            before_time < after_time
-        };
-
-        if !is_valid {
+        if violates(before_time, after_time) {
             issues.push(Issue::error(
                 "TEMPORAL_RULE_VIOLATION",
                 Some(rule.before.clone()),
