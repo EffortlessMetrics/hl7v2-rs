@@ -59,6 +59,7 @@ docker run --rm \
   --publish 8080:8080 \
   --env BIND_ADDRESS=0.0.0.0:8080 \
   --env HL7V2_API_KEY=dev-secret \
+  --env HL7V2_CORS_ALLOWED_ORIGINS=http://127.0.0.1:8080,http://localhost:8080 \
   hl7v2-server:local
 ```
 
@@ -98,15 +99,16 @@ The Compose file supplies local defaults:
 | `BIND_ADDRESS` | `0.0.0.0:8080` | Address and port inside the container |
 | `HL7V2_CONFIG` | `/etc/hl7v2/server.toml` | Mounted server configuration |
 | `HL7V2_API_KEY` | `${HL7V2_API_KEY:-dev-secret}` | API key for local requests |
+| `HL7V2_CORS_ALLOWED_ORIGINS` | `${HL7V2_CORS_ALLOWED_ORIGINS:-http://127.0.0.1:8080,http://localhost:8080}` | Explicit browser-origin allowlist required for non-loopback binds |
 | `HL7V2_PROFILE_PATHS` | `/var/lib/hl7v2/profiles/generic.yaml` | Profile search path |
 | `RUST_LOG` | `hl7v2_server=info,tower_http=warn` | Log filtering |
 | `RUST_LOG_FORMAT` | `json` | Structured JSON logs |
 
-Override the local API key through the host environment:
+Override the local API key through the host environment using a generated key:
 
 ```bash
-HL7V2_API_KEY='replace-for-local-use' \
-  docker compose -f infrastructure/docker/docker-compose.yml up --build -d
+export HL7V2_API_KEY="$(openssl rand -base64 32)"
+docker compose -f infrastructure/docker/docker-compose.yml up --build -d
 ```
 
 The checked-in `config/server.toml` configures the server’s bundle output and
@@ -127,11 +129,11 @@ With the service running, the smoke script uses:
 - `HL7V2_SERVER_SMOKE_TIMEOUT` to control startup waiting (default: 45
   seconds)
 
-For example:
+For example (using the generated `HL7V2_API_KEY` from the Compose startup command):
 
 ```bash
 HL7V2_SERVER_URL=http://127.0.0.1:8080 \
-HL7V2_API_KEY='replace-for-local-use' \
+HL7V2_API_KEY="${HL7V2_API_KEY}" \
 python tests/server_smoke/smoke.py
 ```
 

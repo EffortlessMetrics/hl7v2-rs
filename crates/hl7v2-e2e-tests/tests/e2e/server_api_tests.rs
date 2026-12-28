@@ -896,6 +896,7 @@ mod server_integration {
             max_message_size: 50 * 1024 * 1024,
             api_key: None,
             cors_allowed_origins: Default::default(),
+            allow_insecure_exposure: false,
             profile_paths: Vec::new(),
             config_source: None,
             bundle_output_root: None,

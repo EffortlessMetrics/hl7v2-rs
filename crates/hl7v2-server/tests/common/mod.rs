@@ -18,6 +18,7 @@ pub fn create_test_server() -> hl7v2_server::Result<Server> {
         max_message_size: ServerConfig::default().max_message_size,
         api_key: None,
         cors_allowed_origins: Default::default(),
+        allow_insecure_exposure: false,
         profile_paths: Vec::new(),
         config_source: None,
         bundle_output_root: None,

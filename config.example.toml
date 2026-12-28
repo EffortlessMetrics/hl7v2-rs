@@ -3,8 +3,13 @@
 [server]
 host = "127.0.0.1"
 port = 8080
-# Generate a unique key before enabling API-key authentication.
+# Generate a unique key before enabling API-key authentication (for example:
+# `openssl rand -base64 32`). Known placeholder values are rejected at startup.
+# Externally reachable binds (anything other than loopback) fail closed unless
+# both api_key and HL7V2_CORS_ALLOWED_ORIGINS are configured, or
+# allow_insecure_exposure = true is explicitly set.
 # api_key = "CHANGE_ME_TO_A_SECURE_RANDOM_STRING"
+# allow_insecure_exposure = false
 # bundle_output_root = "bundles"
 # max_message_size = 52428800 # 50 MiB application-level HL7 message limit
 

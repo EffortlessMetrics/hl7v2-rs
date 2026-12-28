@@ -150,6 +150,17 @@ fn server_config_from_cli_args(
     max_body_size: usize,
 ) -> Result<ServerConfig, Box<dyn std::error::Error>> {
     let config_path = std::env::var_os("HL7V2_CONFIG").map(std::path::PathBuf::from);
+    let allow_insecure_exposure = std::env::var("HL7V2_ALLOW_INSECURE_EXPOSURE")
+        .ok()
+        .map(|value| match value.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" => Ok(true),
+            "false" | "0" => Ok(false),
+            _ => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "HL7V2_ALLOW_INSECURE_EXPOSURE must be a boolean ('true', 'false', '1', or '0')",
+            )),
+        })
+        .transpose()?;
     server_config_from_cli_sources(
         CliServerConfigSources {
             config_path: config_path.as_deref(),
@@ -157,6 +168,7 @@ fn server_config_from_cli_args(
             cors_allowed_origins: std::env::var("HL7V2_CORS_ALLOWED_ORIGINS").ok(),
             profile_paths: std::env::var_os("HL7V2_PROFILE_PATHS"),
             bundle_output_root: std::env::var_os("HL7V2_BUNDLE_OUTPUT_ROOT"),
+            allow_insecure_exposure,
         },
         bind_address,
         max_body_size,
@@ -169,6 +181,7 @@ struct CliServerConfigSources<'a> {
     cors_allowed_origins: Option<String>,
     profile_paths: Option<OsString>,
     bundle_output_root: Option<OsString>,
+    allow_insecure_exposure: Option<bool>,
 }
 
 fn server_config_from_cli_sources(
@@ -176,13 +189,15 @@ fn server_config_from_cli_sources(
     bind_address: &str,
     max_body_size: usize,
 ) -> Result<ServerConfig, Box<dyn std::error::Error>> {
-    let config = ServerConfig::from_sources(
+    let config = ServerConfig::from_sources_with_options(
         sources.config_path,
         None,
         sources.api_key,
         sources.cors_allowed_origins,
         sources.profile_paths,
         sources.bundle_output_root,
+        None,
+        sources.allow_insecure_exposure,
     )?;
     Ok(apply_cli_server_args(config, bind_address, max_body_size))
 }
@@ -316,6 +331,7 @@ write_bundle = true
                 cors_allowed_origins: Some("https://example.test".to_string()),
                 profile_paths: None,
                 bundle_output_root: Some(OsString::from("env-bundles")),
+                allow_insecure_exposure: None,
             },
             "127.0.0.1:50051",
             65_536,

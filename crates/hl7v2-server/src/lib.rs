@@ -23,7 +23,7 @@
 //! #[tokio::main]
 //! async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let server = Server::builder()
-//!         .bind("0.0.0.0:8080")
+//!         .bind("127.0.0.1:8080")
 //!         .build()?;
 //!
 //!     server.serve().await?;
@@ -49,6 +49,7 @@
 mod audit;
 
 pub mod evidence;
+pub mod exposure;
 pub mod grpc;
 /// Internal HTTP handler implementation.
 ///
@@ -66,6 +67,10 @@ pub mod server;
 pub(crate) const PROFILE_LOAD_SAFE_MESSAGE: &str =
     "profile could not be loaded; run profile lint for details";
 
+pub use exposure::{
+    BindScope, ExposureDisposition, ExposureFinding, ExposureFindingCode, ExposurePolicyReport,
+    classify_bind_scope, evaluate_exposure_policy,
+};
 pub use models::{
     AckPolicyAcceptOn, AckPolicyConfig, AckPolicyMode, AckPolicyRejectCondition, QuarantineConfig,
 };
