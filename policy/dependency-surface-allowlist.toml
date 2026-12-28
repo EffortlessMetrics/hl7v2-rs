@@ -48,7 +48,7 @@ behavior = "Security and nightly policy may depend on pinned cargo-audit and car
 paths = ["deny.toml", ".github/workflows/security.yml", ".github/workflows/nightly.yml"]
 dependencies = ["cargo-audit 0.22.1", "cargo-deny 0.19.6", "RustSec advisory database"]
 reason = "Dependency and license gates require an explicit audit tool surface."
-covered_by = ["cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0097 --deny warnings", "cargo deny check advisories licenses bans sources"]
+covered_by = ["cargo audit --deny warnings", "cargo deny check advisories licenses bans sources"]
 review_after = "2026-06-30"
 
 [[allow]]
