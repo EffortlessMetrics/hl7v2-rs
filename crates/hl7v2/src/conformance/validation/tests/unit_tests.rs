@@ -552,6 +552,20 @@ fn test_parse_hl7_ts_with_precision() {
 }
 
 #[test]
+fn test_parse_hl7_ts_rejects_incomplete_component_widths() {
+    for invalid in ["202501281", "20250128123", "2025012812345", "20251"] {
+        assert!(
+            parse_hl7_ts(invalid).is_none(),
+            "parse_hl7_ts must reject incomplete timestamp {invalid}"
+        );
+        assert!(
+            parse_hl7_ts_with_precision(invalid).is_none(),
+            "parse_hl7_ts_with_precision must reject incomplete timestamp {invalid}"
+        );
+    }
+}
+
+#[test]
 fn test_truncate_to_precision() {
     let full_ts = parse_hl7_ts_with_precision("20230615143045").unwrap();
 

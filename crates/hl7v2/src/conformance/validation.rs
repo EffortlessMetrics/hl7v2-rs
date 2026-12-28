@@ -798,76 +798,64 @@ pub struct ParsedTimestamp {
 /// Parse HL7 TS (timestamp) value
 pub fn parse_hl7_ts(s: &str) -> Option<DateTime> {
     let s = s.trim();
-    // longest first
-    let fmts = &[
-        "%Y%m%d%H%M%S", // 14
-        "%Y%m%d%H%M",   // 12
-        "%Y%m%d%H",     // 10
-    ];
-    for f in fmts {
-        if let Ok(dt) = DateTime::strptime(f, s) {
-            return Some(dt);
-        }
+    if !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
-    if s.len() == 8
-        && let Ok(d) = Date::strptime("%Y%m%d", s)
-    {
-        return Some(d.at(0, 0, 0, 0));
+    match s.len() {
+        14 => DateTime::strptime("%Y%m%d%H%M%S", s).ok(),
+        12 => DateTime::strptime("%Y%m%d%H%M", s).ok(),
+        10 => DateTime::strptime("%Y%m%d%H", s).ok(),
+        8 => Date::strptime("%Y%m%d", s).ok().map(|d| d.at(0, 0, 0, 0)),
+        _ => None,
     }
-    None
 }
 
 /// Parse HL7 TS with precision information
 pub fn parse_hl7_ts_with_precision(s: &str) -> Option<ParsedTimestamp> {
     let s = s.trim();
-
-    // Try full datetime formats first
-    let formats = &[
-        ("%Y%m%d%H%M%S", TimestampPrecision::Second), // 14 chars
-        ("%Y%m%d%H%M", TimestampPrecision::Minute),   // 12 chars
-        ("%Y%m%d%H", TimestampPrecision::Hour),       // 10 chars
-    ];
-
-    for (format, precision) in formats {
-        if let Ok(dt) = DateTime::strptime(format, s) {
-            return Some(ParsedTimestamp {
-                datetime: dt,
-                precision: *precision,
-            });
-        }
+    if !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
 
-    // Try date only format
-    if s.len() == 8
-        && let Ok(date) = Date::strptime("%Y%m%d", s)
-    {
-        return Some(ParsedTimestamp {
-            datetime: date.at(0, 0, 0, 0),
-            precision: TimestampPrecision::Day,
-        });
+    match s.len() {
+        14 => DateTime::strptime("%Y%m%d%H%M%S", s)
+            .ok()
+            .map(|datetime| ParsedTimestamp {
+                datetime,
+                precision: TimestampPrecision::Second,
+            }),
+        12 => DateTime::strptime("%Y%m%d%H%M", s)
+            .ok()
+            .map(|datetime| ParsedTimestamp {
+                datetime,
+                precision: TimestampPrecision::Minute,
+            }),
+        10 => DateTime::strptime("%Y%m%d%H", s)
+            .ok()
+            .map(|datetime| ParsedTimestamp {
+                datetime,
+                precision: TimestampPrecision::Hour,
+            }),
+        8 => Date::strptime("%Y%m%d", s)
+            .ok()
+            .map(|date| ParsedTimestamp {
+                datetime: date.at(0, 0, 0, 0),
+                precision: TimestampPrecision::Day,
+            }),
+        6 => Date::strptime("%Y%m%d", format!("{s}01"))
+            .ok()
+            .map(|date| ParsedTimestamp {
+                datetime: date.at(0, 0, 0, 0),
+                precision: TimestampPrecision::Month,
+            }),
+        4 => Date::strptime("%Y%m%d", format!("{s}0101"))
+            .ok()
+            .map(|date| ParsedTimestamp {
+                datetime: date.at(0, 0, 0, 0),
+                precision: TimestampPrecision::Year,
+            }),
+        _ => None,
     }
-
-    // Try year-month format
-    if s.len() == 6
-        && let Ok(date) = Date::strptime("%Y%m%d", format!("{}01", s))
-    {
-        return Some(ParsedTimestamp {
-            datetime: date.at(0, 0, 0, 0),
-            precision: TimestampPrecision::Month,
-        });
-    }
-
-    // Try year only format
-    if s.len() == 4
-        && let Ok(date) = Date::strptime("%Y%m%d", format!("{}0101", s))
-    {
-        return Some(ParsedTimestamp {
-            datetime: date.at(0, 0, 0, 0),
-            precision: TimestampPrecision::Year,
-        });
-    }
-
-    None
 }
 
 /// Compare two timestamps with partial precision handling

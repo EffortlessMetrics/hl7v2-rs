@@ -362,9 +362,10 @@ impl<'a, R: Rng> Faker<'a, R> {
         let span = start_date
             .until(end_date)
             .map_err(|_err| DateError::DateOutOfRange)?;
-        let days = span.get_days();
+        let days = i64::from(span.get_days());
 
         let random_days = self.rng.random_range(0..=days);
+        let random_days = i32::try_from(random_days).map_err(|_err| DateError::DateOutOfRange)?;
         let random_date = start_date
             .checked_add(jiff::Span::new().days(random_days))
             .map_err(|_err| DateError::DateOutOfRange)?;

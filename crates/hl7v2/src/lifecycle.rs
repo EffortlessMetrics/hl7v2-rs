@@ -9,11 +9,42 @@ use crate::Message;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetentionPolicy {
     /// Duration to keep messages in active storage.
+    #[serde(with = "serde_duration_compat")]
     pub active_duration: SignedDuration,
     /// Duration to keep messages in archive before purging.
+    #[serde(with = "serde_duration_compat")]
     pub archive_duration: SignedDuration,
     /// Whether to archive messages after active period.
     pub archive_after: bool,
+}
+
+mod serde_duration_compat {
+    use jiff::SignedDuration;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum DurationWire {
+        Tuple(i64, i32),
+        Jiff(SignedDuration),
+    }
+
+    pub fn serialize<S>(duration: &SignedDuration, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        (duration.as_secs(), duration.subsec_nanos()).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<SignedDuration, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        match DurationWire::deserialize(deserializer)? {
+            DurationWire::Tuple(secs, nanos) => Ok(SignedDuration::new(secs, nanos)),
+            DurationWire::Jiff(duration) => Ok(duration),
+        }
+    }
 }
 
 impl Default for RetentionPolicy {
@@ -312,6 +343,42 @@ mod tests {
         assert_eq!(metadata.message_id, deserialized.message_id);
         assert_eq!(metadata.state, deserialized.state);
         assert_eq!(metadata.message_hash, deserialized.message_hash);
+    }
+
+    #[test]
+    fn retention_policy_deserializes_legacy_tuple_and_iso_string_formats()
+    -> Result<(), serde_json::Error> {
+        let legacy_json = r#"{"active_duration":[2592000,0],"archive_duration":[31536000,0],"archive_after":true}"#;
+        let legacy: RetentionPolicy = serde_json::from_str(legacy_json)?;
+        if legacy.active_duration != SignedDuration::from_secs(2_592_000)
+            || legacy.archive_duration != SignedDuration::from_secs(31_536_000)
+            || !legacy.archive_after
+        {
+            return Err(serde::de::Error::custom(
+                "unexpected legacy retention policy values",
+            ));
+        }
+
+        let reserialized = serde_json::to_string(&legacy)?;
+        if reserialized != legacy_json {
+            return Err(serde::de::Error::custom(format!(
+                "expected legacy tuple serialization {legacy_json}, got {reserialized}"
+            )));
+        }
+
+        let iso_json =
+            r#"{"active_duration":"PT720H","archive_duration":"PT8760H","archive_after":false}"#;
+        let iso: RetentionPolicy = serde_json::from_str(iso_json)?;
+        if iso.active_duration != SignedDuration::from_hours(720)
+            || iso.archive_duration != SignedDuration::from_hours(8760)
+            || iso.archive_after
+        {
+            return Err(serde::de::Error::custom(
+                "unexpected ISO retention policy values",
+            ));
+        }
+
+        Ok(())
     }
 
     fn message_with_control_id(control_id: &str) -> Message {
