@@ -24,7 +24,7 @@ default = [
 json = []
 profile = ["profile-core", "persistent-cache"]
 profile-core = [
-    "dep:chrono",
+    "dep:jiff",
     "dep:serde_yaml",
     "dep:regex",
     "dep:tokio",
@@ -33,14 +33,14 @@ profile-core = [
     "dep:async-lock",
 ]
 persistent-cache = ["profile-core", "dep:sha2", "dep:hex"]
-ack = ["dep:chrono"]
+ack = ["dep:jiff"]
 normalize = []
 batch = []
 stream = ["dep:tokio"]
 network = ["stream", "dep:tokio-util", "dep:futures", "dep:bytes"]
 synthetic = [
     "ack",
-    "dep:chrono",
+    "dep:jiff",
     "dep:rand",
     "dep:rand_distr",
     "dep:serde_yaml",
@@ -48,7 +48,7 @@ synthetic = [
     "dep:uuid",
 ]
 redact = ["dep:sha2", "dep:toml"]
-lifecycle = ["dep:chrono", "dep:sha2"]
+lifecycle = ["dep:jiff", "dep:sha2"]
 experimental-guard = []
 tracing = ["dep:tracing"]
 metrics = ["dep:metrics"]
@@ -57,7 +57,7 @@ observability = ["tracing", "metrics"]
 [dependencies]
 thiserror = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-chrono = { workspace = true, features = ["serde"], optional = true }
+jiff = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 toml = { version = "1.1.2", optional = true }
 regex = { workspace = true, optional = true }

@@ -135,7 +135,7 @@ fn create_ack_msh_segment(original: &Message) -> Result<Segment, Error> {
     let version = get_field_value(original_msh, 11).unwrap_or_else(|| "2.5.1".to_string());
 
     // Create timestamp
-    let timestamp = chrono::Utc::now().format("%Y%m%d%H%M%S").to_string();
+    let timestamp = jiff::Timestamp::now().strftime("%Y%m%d%H%M%S").to_string();
 
     // Create fields for MSH segment
     let mut fields = Vec::new();
