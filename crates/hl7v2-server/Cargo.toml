@@ -55,14 +55,13 @@ tokio-stream = { version = "0.1.18", features = ["net"] }
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }
 http-body-util = "0.1"
-cucumber = "0.22.1"
+gherkin = "0.15"
 serde_json = { workspace = true }
 hl7v2-test-utils = { path = "../hl7v2-test-utils" }
 assert_cmd = "2.0"
 
 [[test]]
 name = "bdd_tests"
-harness = false
 
 [[bin]]
 name = "hl7v2-server"
