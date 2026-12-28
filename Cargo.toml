@@ -187,7 +187,7 @@ clap = { version = "4.5", features = ["derive", "env"] }
 futures = "0.3.32"
 bytes = "1.11.1"
 tokio-util = "0.7.18"
-serde_yaml = { package = "serde_yaml_ng", version = "0.10.0" }
+serde_yaml = { package = "yaml_serde", version = "0.10.7" }
 uselesskey = "0.4.0"
 toml = "1.1"
 tonic = "0.12.3"
