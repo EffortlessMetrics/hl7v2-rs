@@ -32,9 +32,9 @@ We will use **serde** with its derive macros as the standard serialization frame
 
 ```toml
 [workspace.dependencies]
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.149"
-serde_yaml_ng = "0.10.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml = { package = "yaml_serde", version = "0.10.7" }
 ```
 
 All core model types derive `Serialize` and `Deserialize`:
@@ -86,7 +86,7 @@ pub struct Message {
 ### Neutral
 
 - **Workspace-wide dependency**: Serde becomes a foundational dependency that nearly every crate transitively depends on; updating it requires workspace-wide coordination
-- **YAML fork**: We use `serde_yaml_ng` (a maintained fork) rather than the archived `serde_yaml`, which requires monitoring for any future ecosystem shifts
+- **YAML parser**: We use `yaml_serde` (aliased as `serde_yaml` in workspace dependencies, backed by `libyaml-rs` rather than the unmaintained `unsafe-libyaml` / `RUSTSEC-2024-0449` chain from `serde_yaml_ng`). Supported YAML inputs are single-document UTF-8 mappings/sequences/scalars (duplicate keys, multi-document streams, and unbounded nesting are rejected with structured parse errors).
 
 ## Alternatives Considered
 
@@ -201,14 +201,12 @@ async fn parse_message(body: Bytes) -> Result<Json<Message>, AppError> {
 }
 ```
 
-### YAML Profile Loading (serde_yaml_ng)
+### YAML Profile Loading (`yaml_serde` as `serde_yaml`)
 
-Validation profiles are authored as YAML files and deserialized into Rust structs:
+Validation profiles are authored as single-document YAML files and deserialized into Rust structs:
 
 ```rust
-use serde_yaml_ng;
-
-let profile: Profile = serde_yaml_ng::from_str(&yaml_content)?;
+let profile: Profile = serde_yaml::from_str(&yaml_content)?;
 ```
 
 ### Serde Attributes for Optional Fields
@@ -233,9 +231,9 @@ Serde versions are pinned in the workspace root `Cargo.toml` to ensure all 19 cr
 
 ```toml
 [workspace.dependencies]
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.149"
-serde_yaml_ng = "0.10.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml = { package = "yaml_serde", version = "0.10.7" }
 ```
 
 Individual crates reference workspace dependencies:
@@ -252,6 +250,6 @@ serde_json = { workspace = true }
 - [Serde Derive Macros](https://serde.rs/derive.html)
 - [Serde Data Model](https://serde.rs/data-model.html)
 - [serde_json Documentation](https://docs.rs/serde_json/)
-- [serde_yaml_ng Repository](https://github.com/acatton/serde-yaml-ng)
+- [yaml_serde on crates.io](https://crates.io/crates/yaml_serde)
 - [Axum Json Extractor](https://docs.rs/axum/latest/axum/struct.Json.html)
 - [Rust Serialization Benchmarks](https://github.com/djkoloski/rust_serialization_benchmark)

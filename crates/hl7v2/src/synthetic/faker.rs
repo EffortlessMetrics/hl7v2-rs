@@ -347,9 +347,9 @@ impl<'a, R: Rng> Faker<'a, R> {
     /// Returns [`DateError`] when either date cannot be parsed, the end date is
     /// before the start date, or the computed random date is out of range.
     pub fn date(&mut self, start: &str, end: &str) -> Result<String, DateError> {
-        let start_date = chrono::NaiveDate::parse_from_str(start, "%Y%m%d")
+        let start_date = jiff::civil::Date::strptime("%Y%m%d", start)
             .map_err(|_err| DateError::InvalidDateFormat(start.to_string()))?;
-        let end_date = chrono::NaiveDate::parse_from_str(end, "%Y%m%d")
+        let end_date = jiff::civil::Date::strptime("%Y%m%d", end)
             .map_err(|_err| DateError::InvalidDateFormat(end.to_string()))?;
 
         if end_date < start_date {
@@ -359,15 +359,18 @@ impl<'a, R: Rng> Faker<'a, R> {
             });
         }
 
-        let duration = end_date.signed_duration_since(start_date);
-        let days = duration.num_days();
+        let span = start_date
+            .until(end_date)
+            .map_err(|_err| DateError::DateOutOfRange)?;
+        let days = i64::from(span.get_days());
 
         let random_days = self.rng.random_range(0..=days);
+        let random_days = i32::try_from(random_days).map_err(|_err| DateError::DateOutOfRange)?;
         let random_date = start_date
-            .checked_add_signed(chrono::Duration::days(random_days))
-            .ok_or(DateError::DateOutOfRange)?;
+            .checked_add(jiff::Span::new().days(random_days))
+            .map_err(|_err| DateError::DateOutOfRange)?;
 
-        Ok(random_date.format("%Y%m%d").to_string())
+        Ok(random_date.strftime("%Y%m%d").to_string())
     }
 
     /// Generate a Gaussian distributed value.
@@ -404,8 +407,8 @@ impl<'a, R: Rng> Faker<'a, R> {
     ///
     /// A timestamp in YYYYMMDDHHMMSS format
     pub fn dtm_now_utc(&self) -> String {
-        let now = chrono::Utc::now();
-        now.format("%Y%m%d%H%M%S").to_string()
+        let now = jiff::Timestamp::now();
+        now.strftime("%Y%m%d%H%M%S").to_string()
     }
 
     /// Select a value from a list of options.

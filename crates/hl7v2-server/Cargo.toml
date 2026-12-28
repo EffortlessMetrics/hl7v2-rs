@@ -45,8 +45,7 @@ serde_yaml = { workspace = true }
 # Additional dependencies
 http = "1.0"
 hyper = "1.0"
-utoipa-swagger-ui = { version = "9.0", features = ["axum"] }
-utoipa = { version = "5.4", features = ["yaml"] }
+utoipa-swagger-ui = { version = "10.0.2", features = ["axum"] }
 subtle = "2.6.1"
 tonic = { workspace = true }
 prost = { workspace = true }
@@ -56,14 +55,13 @@ tokio-stream = { version = "0.1.18", features = ["net"] }
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }
 http-body-util = "0.1"
-cucumber = "0.22.1"
+gherkin = "0.15"
 serde_json = { workspace = true }
 hl7v2-test-utils = { path = "../hl7v2-test-utils" }
 assert_cmd = "2.0"
 
 [[test]]
 name = "bdd_tests"
-harness = false
 
 [[bin]]
 name = "hl7v2-server"

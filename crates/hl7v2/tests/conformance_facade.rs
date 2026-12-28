@@ -1,6 +1,5 @@
 #![cfg(feature = "profile")]
 
-use chrono::{Datelike, Timelike};
 use hl7v2::conformance::datatype::datetime::{
     DateTimeError, TimestampPrecision, parse_hl7_dt, parse_hl7_tm, parse_hl7_ts,
     parse_hl7_ts_with_precision,
