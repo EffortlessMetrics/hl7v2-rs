@@ -3,7 +3,7 @@
 FROM rust:1.95-bookworm AS builder
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libssl-dev pkg-config \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -25,6 +25,8 @@ RUN apt-get update \
 COPY --from=builder /app/target/release/hl7v2-server /usr/local/bin/hl7v2-server
 
 USER hl7v2
+
+ENV RUST_LOG=info
 
 EXPOSE 8080
 

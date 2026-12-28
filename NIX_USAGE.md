@@ -25,19 +25,20 @@ nix develop
 ```
 
 This provides:
-- **Rust toolchain**: Latest stable with rust-analyzer, clippy, rustfmt
-- **Cargo extensions**: watch, edit, audit, outdated, llvm-cov, nextest
+- **Rust toolchain**: Pinned to the exact channel, profile, and components in `rust-toolchain.toml` (currently Rust `1.95.0` with `rustfmt` and `clippy`), plus `rust-src` and `rust-analyzer` as development additions
+- **Cargo extensions**: watch, edit, audit, outdated, llvm-cov, nextest, expand, deny
+- **Code generation**: `protobuf` (`protoc` exposed via `PROTOC`) for `hl7v2-server` gRPC bindings
 - **Schema validation**: Node.js, ajv-cli for YAML schema validation
 - **BDD testing**: Cucumber for behavior-driven development
 - **Infrastructure tools**: Docker Compose, kubectl, k9s
 - **Policy as code**: Open Policy Agent (OPA)
 - **Observability**: Prometheus, Grafana
-- **Utilities**: jq, yq, just, watchexec
+- **Utilities**: jq, yq, just, watchexec, gh
 
 The shell also:
 - Configures the tracked `.githooks/` workflow automatically when the repository hooks are present
 - Displays helpful command reference
-- Configures Rust environment variables
+- Configures `PROTOC`, `RUST_SRC_PATH`, and `RUST_BACKTRACE`
 
 ### CI Shell (Minimal)
 
@@ -48,87 +49,100 @@ nix develop .#ci
 ```
 
 Includes only:
-- Rust toolchain
-- Build dependencies
-- Schema validation (ajv-cli)
+- Pinned Rust toolchain from `rust-toolchain.toml` (`rustfmt`, `clippy`)
+- Native build inputs (`protobuf` with `PROTOC`)
+- Schema validation (`ajv-cli`)
 
 ### Building
 
-Build all packages:
+Build the aggregate Rust product package (`hl7v2-cli` and `hl7v2-server`):
 
 ```bash
 nix build
 ```
 
-Build specific package:
+Build a specific package:
 
 ```bash
-nix build .#default      # Main package (all binaries)
-nix build .#docker       # Docker image
+nix build .#hl7v2-cli     # CLI executable (bin/hl7v2-cli)
+nix build .#hl7v2-server  # HTTP/REST and gRPC server executable (bin/hl7v2-server)
+nix build .#default       # Aggregate of hl7v2-cli and hl7v2-server
+nix build .#docker        # Layered server container image (Linux)
 ```
+
+The primary Rust package outputs do not build `hl7v2-examples` or the `hl7v2-python` binding backend.
 
 ### Running
 
-Run the server directly:
+Run the CLI or server directly:
 
 ```bash
-nix run . -- server --host 0.0.0.0 --port 8080
+nix run .#hl7v2-cli -- --help
+HL7V2_API_KEY="$(openssl rand -base64 32)" BIND_ADDRESS="127.0.0.1:8080" nix run .#hl7v2-server
 ```
 
 ### Docker Image
 
-Build Docker image with Nix:
+Build the layered server image with Nix (on Linux):
 
 ```bash
 nix build .#docker
 docker load < result
-docker run -p 8080:8080 hl7v2-rs:1.5.0
+docker run --rm -p 8080:8080 -e HL7V2_API_KEY="$(openssl rand -base64 32)" -e HL7V2_CORS_ALLOWED_ORIGINS="https://app.example" hl7v2-rs:1.5.0
 ```
 
-The Nix Docker image tag follows the workspace package version.
+The Nix Docker image:
+- Is built from `packages.hl7v2-server` plus CA certificates (`pkgs.cacert`)
+- Uses the workspace package version as its tag
+- Exposes `8080/tcp` and sets `BIND_ADDRESS=0.0.0.0:8080` and `RUST_LOG=info`
+- Intentionally does not embed a default `HL7V2_API_KEY`; operators must supply authentication configuration at runtime
 
 ### Checks
 
-Run all checks (format, clippy, tests):
+Run flake checks (package builds, formatting, clippy, and unit tests):
 
 ```bash
 nix flake check
 ```
 
-Individual checks:
+Individual checks (example on `x86_64-linux`):
 
 ```bash
-nix build .#checks.x86_64-linux.format  # Format check
-nix build .#checks.x86_64-linux.clippy  # Linting
-nix build .#checks.x86_64-linux.test    # Tests
+nix build .#checks.x86_64-linux.hl7v2-cli     # CLI package build
+nix build .#checks.x86_64-linux.hl7v2-server  # Server package build
+nix build .#checks.x86_64-linux.format        # Format check
+nix build .#checks.x86_64-linux.clippy        # Workspace clippy (excluding hl7v2-python)
+nix build .#checks.x86_64-linux.test          # Primary product crate unit tests
+nix build .#checks.x86_64-linux.docker        # Server image build (Linux only)
 ```
 
 ## Flake Outputs
 
 ### Packages
 
-- **`packages.default`**: Main Rust package with all binaries
-  - `hl7v2-server` - HTTP/REST API server
-  - `hl7v2-cli` - Command-line interface
-- **`packages.docker`**: Layered Docker image optimized for caching
+- **`packages.hl7v2-cli`**: Builds `-p hl7v2-cli --bin hl7v2-cli` and verifies `$out/bin/hl7v2-cli`
+- **`packages.hl7v2-server`**: Builds `-p hl7v2-server --bin hl7v2-server` and verifies `$out/bin/hl7v2-server`
+- **`packages.default`**: `symlinkJoin` aggregate containing `hl7v2-cli` and `hl7v2-server`
+- **`packages.docker`**: Layered Docker image built from `packages.hl7v2-server` and `pkgs.cacert`
 
 ### Development Shells
 
-- **`devShells.default`**: Full development environment with all tools
-- **`devShells.ci`**: Minimal environment for CI/CD pipelines
+- **`devShells.default`**: Full development environment with `rust-src`, `rust-analyzer`, and local tooling
+- **`devShells.ci`**: Minimal environment with the `rust-toolchain.toml` toolchain, `protobuf`, and `ajv-cli`
 
 ### Checks
 
-- **`checks.build`**: Build succeeds
-- **`checks.format`**: Code is properly formatted
-- **`checks.clippy`**: No clippy warnings
-- **`checks.test`**: All tests pass
+- **`checks.hl7v2-cli`** / **`checks.hl7v2-server`**: Explicit product package builds
+- **`checks.format`**: `cargo fmt --all -- --check`
+- **`checks.clippy`**: `cargo clippy --locked --workspace --exclude hl7v2-python --all-targets --all-features -- -D warnings`
+- **`checks.test`**: `cargo test --locked` unit tests for `hl7v2` (`--all-features`), `hl7v2-cli`, and `hl7v2-server`
+- **`checks.docker`** (Linux only): Builds the `packages.docker` server image
 
 ## Reproducibility
 
 ### Pinned Dependencies
 
-The flake pins all dependencies via `flake.lock`:
+The flake pins nixpkgs and overlays via `flake.lock`:
 
 ```bash
 # Update all inputs
@@ -141,29 +155,35 @@ nix flake update rust-overlay
 
 ### Rust Toolchain
 
-Uses [rust-overlay](https://github.com/oxalica/rust-overlay) for precise Rust version control:
+`flake.nix` derives the Rust version, profile, and base components directly from `rust-toolchain.toml` via [rust-overlay](https://github.com/oxalica/rust-overlay):
 
 ```nix
-rustToolchain = pkgs.rust-bin.stable.latest.default.override {
-  extensions = [ "rust-src" "rust-analyzer" "clippy" "rustfmt" ];
+rustToolchainToml = builtins.fromTOML (builtins.readFile ./rust-toolchain.toml);
+rustVersion = rustToolchainToml.toolchain.channel;
+rustProfile = rustToolchainToml.toolchain.profile;
+rustComponents = rustToolchainToml.toolchain.components;
+
+rustToolchain = pkgs.rust-bin.stable.${rustVersion}.${rustProfile}.override {
+  extensions = rustComponents;
 };
 ```
 
-### Build Inputs
+`devShells.default` extends this toolchain with `rust-src` and `rust-analyzer`.
 
-Native dependencies are explicitly listed:
+### Native Dependency Boundary
 
-- **Native build inputs**: `rustToolchain`, `pkg-config`, `openssl`
-- **Build inputs**: `openssl`
-- **Darwin-specific**: `Security`, `CoreFoundation` frameworks
+The default HTTP/TLS stack uses pure `rustls` and does not require OpenSSL or `pkg-config`:
 
-## Cross-Platform Support
+- **Native build inputs**: `rustToolchain`, `protobuf` (with `PROTOC` pointing to `${pkgs.protobuf}/bin/protoc`)
+- **Darwin-specific link inputs**: `Security` and `CoreFoundation` frameworks
 
-The flake supports:
-- **Linux**: x86_64-linux, aarch64-linux
-- **macOS**: x86_64-darwin, aarch64-darwin (Apple Silicon)
+## Platform Support
 
-Darwin builds include necessary Apple SDK frameworks.
+`flake.nix` uses `flake-utils.lib.eachDefaultSystem` to generate outputs for:
+- **Linux**: `x86_64-linux`, `aarch64-linux`
+- **macOS**: `x86_64-darwin`, `aarch64-darwin`
+
+Generating flake outputs for a system does not by itself prove that every system is continuously tested in CI; `packages.docker` and `checks.docker` are Linux container outputs, and hosted CI currently validates the primary Rust workspace via `.github/workflows/ci.yml` and the Docker sidecar via `.github/workflows/server-smoke.yml`.
 
 ## Repository Hooks
 
@@ -178,38 +198,6 @@ non-Nix development use the same behavior:
 The pre-commit command only runs when staged Rust or Cargo files are present,
 and it restages files after lint fixes. Run `just setup` (or
 `cargo run -p xtask -- setup`) to configure the same hook path explicitly.
-
-## CI/CD Integration
-
-### GitHub Actions
-
-```yaml
-- name: Setup Nix
-  uses: cachix/install-nix-action@v22
-  with:
-    extra_nix_config: |
-      experimental-features = nix-command flakes
-
-- name: Build
-  run: nix build
-
-- name: Run checks
-  run: nix flake check
-```
-
-### GitLab CI
-
-```yaml
-image: nixos/nix:latest
-
-before_script:
-  - nix --version
-
-build:
-  script:
-    - nix build
-    - nix flake check
-```
 
 ## Advanced Usage
 
@@ -228,25 +216,9 @@ Then run:
 direnv allow
 ```
 
-Now `cd`-ing into the directory automatically loads the Nix environment.
+### Changing the Rust Toolchain Version
 
-### Custom Rust Version
-
-To use a specific Rust version, edit `flake.nix`:
-
-```nix
-rustToolchain = pkgs.rust-bin.stable."1.91.0".default.override {
-  extensions = [ "rust-src" "rust-analyzer" "clippy" "rustfmt" ];
-};
-```
-
-Or use nightly:
-
-```nix
-rustToolchain = pkgs.rust-bin.nightly.latest.default.override {
-  extensions = [ "rust-src" "rust-analyzer" "clippy" "rustfmt" ];
-};
-```
+Update `rust-toolchain.toml` (and `Cargo.toml` MSRV when appropriate). Because `flake.nix` reads `rust-toolchain.toml` directly, the Nix toolchain follows automatically without editing a second version literal.
 
 ### Adding Development Tools
 
@@ -268,10 +240,10 @@ devTools = with pkgs; [
 ### Flake Evaluation Errors
 
 ```bash
-# Check flake syntax
+# Check flake syntax and checks
 nix flake check --show-trace
 
-# Show flake info
+# Show flake outputs
 nix flake show
 
 # Show flake metadata
@@ -282,10 +254,10 @@ nix flake metadata
 
 ```bash
 # Build with verbose output
-nix build --print-build-logs
+nix build .#hl7v2-server --print-build-logs
 
 # Build with trace on error
-nix build --show-trace
+nix build .#hl7v2-server --show-trace
 ```
 
 ### Garbage Collection
@@ -302,31 +274,6 @@ nix-collect-garbage --delete-older-than 7d
 # Aggressive cleanup (removes all old generations)
 nix-collect-garbage -d
 ```
-
-## Benefits
-
-### For Developers
-
-✅ **Instant setup**: `nix develop` provides complete environment
-✅ **Reproducible**: Same environment on all machines
-✅ **Isolated**: No global package pollution
-✅ **Versioned**: Environment defined in version control
-✅ **Fast iterations**: Cached builds across team
-
-### For CI/CD
-
-✅ **Binary caching**: Shared cache across builds
-✅ **Deterministic**: Bit-for-bit reproducible builds
-✅ **Cacheable**: Nix cache can be shared via Cachix
-✅ **Fast**: Only rebuild what changed
-✅ **Auditable**: Cryptographic hashes for all dependencies
-
-### For Production
-
-✅ **Minimal images**: Docker images only contain runtime dependencies
-✅ **Layered caching**: Optimal Docker layer structure
-✅ **No runtime surprises**: Same dependencies as dev/CI
-✅ **Security**: Clear dependency provenance
 
 ## References
 

@@ -5,7 +5,11 @@ extern crate tonic_build;
 use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let protoc = protoc_bin_vendored::protoc_bin_path()?;
+    println!("cargo:rerun-if-env-changed=PROTOC");
+    let protoc = match std::env::var_os("PROTOC") {
+        Some(path) if !path.is_empty() => PathBuf::from(path),
+        _ => protoc_bin_vendored::protoc_bin_path()?,
+    };
 
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
     let workspace_proto_dir = manifest_dir.join("../../api/proto");

@@ -14,7 +14,7 @@ Building a healthcare integration system introduces several environmental challe
 
 1. **Toolchain drift**: Developers on different machines may have different Rust versions. The project targets Rust edition 2024 with MSRV 1.95, and even minor version differences can cause compilation failures or behavioral changes.
 
-2. **System library dependencies**: The project depends on OpenSSL for TLS support in MLLP and HTTP servers. OpenSSL versions and linking behavior vary across Linux distributions, macOS (which ships LibreSSL), and Windows.
+2. **System library dependencies**: Native code generation (`protoc` for `hl7v2-server` gRPC bindings) and platform-specific link libraries (such as macOS frameworks) vary across Linux distributions, macOS, and Windows. The default HTTP/TLS path uses pure `rustls` rather than OpenSSL.
 
 3. **Tool sprawl**: The development workflow requires 20+ tools beyond the Rust compiler: cargo extensions (watch, edit, audit, outdated, llvm-cov, nextest, expand, deny), schema validation (nodejs, ajv-cli), policy enforcement (open-policy-agent), BDD testing (cucumber), infrastructure management (docker-compose, kubectl, k9s), observability (prometheus, grafana), and utilities (jq, yq-go, just, watchexec, gh).
 
@@ -22,7 +22,7 @@ Building a healthcare integration system introduces several environmental challe
 
 5. **macOS portability**: macOS requires additional frameworks (Security, CoreFoundation) for TLS, and these must be conditionally included without breaking Linux builds.
 
-6. **Container builds**: The project produces Docker images exposing HTTP (port 8080) and MLLP (port 2575) endpoints. Container image construction must be reproducible and minimal.
+6. **Container builds**: The project produces Docker images for `hl7v2-server` exposing its HTTP API (port 8080). Container image construction must be reproducible and minimal.
 
 ## Decision
 
@@ -30,10 +30,10 @@ We will use **Nix flakes** (`flake.nix`) as the single source of truth for devel
 
 The flake provides:
 
-1. **Pinned Rust toolchain** via `oxalica/rust-overlay` with extensions: `rust-src`, `rust-analyzer`, `clippy`, `rustfmt`.
-2. **Two development shells**: `devShells.default` (full development with 20+ tools) and `devShells.ci` (minimal CI with only build dependencies and ajv-cli).
-3. **Reproducible Docker images** via `pkgs.dockerTools.buildLayeredImage`.
-4. **Flake checks** (`nix flake check`) that mirror CI: build, format, clippy, and test.
+1. **Pinned Rust toolchain** via `oxalica/rust-overlay`, derived directly from `rust-toolchain.toml` (currently Rust `1.95.0` with `rustfmt` and `clippy`), with `rust-src` and `rust-analyzer` added in `devShells.default`.
+2. **Explicit product packages**: `packages.hl7v2-cli`, `packages.hl7v2-server`, an aggregate `packages.default` joining those two Rust product binaries, and `packages.docker` built from `packages.hl7v2-server`.
+3. **Two development shells**: `devShells.default` (full development with 20+ tools) and `devShells.ci` (minimal shell with the pinned toolchain, `protobuf`, and `ajv-cli`).
+4. **Flake checks** (`nix flake check`): package builds, formatting, clippy (excluding `hl7v2-python`), primary crate unit tests, and (on Linux) the Docker image build. Note that hosted CI currently validates the workspace via `.github/workflows/ci.yml` and Docker Compose via `.github/workflows/server-smoke.yml`, rather than invoking Nix on every PR.
 
 **Rationale:**
 
@@ -65,7 +65,7 @@ The flake provides:
 ### Neutral
 
 - **Parallel to Cargo**: Cargo already manages Rust dependencies. Nix manages everything else (system libraries, non-Rust tools, container images). The two systems coexist without conflict.
-- **Pre-commit hooks**: The shell hook installs pre-commit hooks that run `cargo fmt`, `cargo clippy`, `cargo test`, and `ajv validate`. This overlaps with the repository's `.githooks` setup but ensures hooks are present even if `just setup` was not run.
+- **Pre-commit hooks**: The shell hook configures Git worktree `core.hooksPath` to use the tracked `.githooks/` directory (which delegates to `xtask`), keeping Nix and non-Nix hook workflows aligned.
 
 ## Alternatives Considered
 
@@ -157,30 +157,36 @@ The `flake.nix` is organized into four outputs:
 
   outputs = { self, nixpkgs, rust-overlay, flake-utils }:
     flake-utils.lib.eachDefaultSystem (system: {
-      packages.default = /* Rust build */;
-      packages.docker  = /* Docker image */;
-      devShells.default = /* Full dev shell */;
-      devShells.ci      = /* Minimal CI shell */;
-      checks = /* Format, clippy, test */;
+      packages.default      = /* symlinkJoin of hl7v2-cli + hl7v2-server */;
+      packages.hl7v2-cli    = /* CLI binary */;
+      packages.hl7v2-server = /* Server binary */;
+      packages.docker       = /* Layered server Docker image */;
+      devShells.default     = /* Full dev shell */;
+      devShells.ci          = /* Minimal CI shell */;
+      checks                = /* Product builds, format, clippy, unit tests, Linux docker */;
     });
 }
 ```
 
 ### Pinned Rust Toolchain
 
-The Rust toolchain is supplied through the locked `rust-overlay`, while the
-active non-Nix local/CI toolchain boundary is pinned in `rust-toolchain.toml`
-to Rust 1.95.0:
+The Rust toolchain is derived directly from `rust-toolchain.toml` (currently
+Rust `1.95.0`, `minimal` profile, `rustfmt` and `clippy`) via `rust-overlay`:
 
 ```nix
-rustToolchain = pkgs.rust-bin.stable.latest.default.override {
-  extensions = [ "rust-src" "rust-analyzer" "clippy" "rustfmt" ];
+rustToolchainToml = builtins.fromTOML (builtins.readFile ./rust-toolchain.toml);
+rustVersion = rustToolchainToml.toolchain.channel;
+rustProfile = rustToolchainToml.toolchain.profile;
+rustComponents = rustToolchainToml.toolchain.components;
+
+rustToolchain = pkgs.rust-bin.stable.${rustVersion}.${rustProfile}.override {
+  extensions = rustComponents;
 };
 ```
 
-The Cargo workspace version also drives the Nix package and Docker image tag.
-This keeps Nix image metadata aligned with the published Rust release while
-the repository-level Rust 1.95.0 pin remains the active MSRV truth.
+`devShells.default` adds `rust-src` and `rust-analyzer` on top of those
+components. The Cargo workspace version drives the Nix package and Docker image
+tags so metadata stays aligned with the published Rust release.
 
 ### Development Shell Tools
 
@@ -224,59 +230,57 @@ devShells.ci = pkgs.mkShell {
 };
 ```
 
-It includes only the Rust toolchain, OpenSSL, pkg-config, and ajv-cli for schema validation.
+It includes only the pinned Rust toolchain, `protobuf` (`PROTOC`), platform link inputs, and `ajv-cli` for schema validation.
 
 ### Docker Image Building
 
-Container images are built using Nix's `dockerTools.buildLayeredImage`, which produces layered images without a base OS:
+Container images are built from `packages.hl7v2-server` using Nix's `dockerTools.buildLayeredImage`, which produces layered images without a base OS:
 
 ```nix
-let
-  cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
-  workspaceVersion = cargoToml.workspace.package.version;
-in
-packages.docker = pkgs.dockerTools.buildLayeredImage {
+dockerImage = pkgs.dockerTools.buildLayeredImage {
   name = "hl7v2-rs";
   tag = workspaceVersion;
-  contents = [ self.packages.${system}.default ];
+  contents = [
+    hl7v2Server
+    pkgs.cacert
+  ];
   config = {
-    Cmd = [ "${self.packages.${system}.default}/bin/hl7v2-server" ];
+    Cmd = [ "${hl7v2Server}/bin/hl7v2-server" ];
     ExposedPorts = {
-      "8080/tcp" = {};  # HTTP API
-      "2575/tcp" = {};  # MLLP
+      "8080/tcp" = {};
     };
     Env = [
       "RUST_LOG=info"
-      "HL7V2_HOST=0.0.0.0"
-      "HL7V2_PORT=8080"
+      "BIND_ADDRESS=0.0.0.0:8080"
     ];
   };
 };
 ```
 
-This approach produces smaller, more secure images than Dockerfile-based builds because the image contains only the compiled binary and its runtime closure.
+This approach produces smaller, more secure images than Dockerfile-based builds because the image contains only the compiled server binary, CA certificates, and its runtime closure. Operators supply `HL7V2_API_KEY` at runtime.
 
 ### Flake Checks
 
-`nix flake check` runs four checks that mirror CI:
+`nix flake check` validates the primary Rust product surfaces offline using the pinned toolchain:
 
 ```nix
 checks = {
-  build  = self.packages.${system}.default;
-  format = /* cargo fmt --all -- --check */;
-  clippy = /* cargo clippy --all-targets --all-features -- -D warnings */;
-  test   = /* cargo test --all */;
+  hl7v2-cli    = hl7v2Cli;
+  hl7v2-server = hl7v2Server;
+  format       = /* cargo fmt --all -- --check */;
+  clippy       = /* cargo clippy --locked --workspace --exclude hl7v2-python --all-targets --all-features -- -D warnings */;
+  test         = /* cargo test --locked -p hl7v2 --all-features --lib && -p hl7v2-cli --lib && -p hl7v2-server --lib */;
+} // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+  docker = dockerImage;
 };
 ```
 
 ### Platform-Specific Dependencies
 
-macOS frameworks are conditionally included:
+The workspace HTTP/TLS stack uses `rustls` (no OpenSSL build input); macOS frameworks are conditionally included:
 
 ```nix
-buildInputs = with pkgs; [
-  openssl
-] ++ lib.optionals stdenv.isDarwin [
+buildInputs = with pkgs; lib.optionals stdenv.isDarwin [
   darwin.apple_sdk.frameworks.Security
   darwin.apple_sdk.frameworks.CoreFoundation
 ];

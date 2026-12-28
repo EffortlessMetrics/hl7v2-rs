@@ -12,28 +12,44 @@
       let
         cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
         workspaceVersion = cargoToml.workspace.package.version;
+
+        rustToolchainToml = builtins.fromTOML (builtins.readFile ./rust-toolchain.toml);
+        rustVersion = rustToolchainToml.toolchain.channel;
+        rustProfile = rustToolchainToml.toolchain.profile;
+        rustComponents = rustToolchainToml.toolchain.components;
+
         overlays = [ (import rust-overlay) ];
         pkgs = import nixpkgs {
           inherit system overlays;
         };
 
-        # Rust toolchain for Nix builds.
-        # Note: Using stable Rust toolchain from rust-overlay
-        rustToolchain = pkgs.rust-bin.stable.latest.default.override {
-          extensions = [ "rust-src" "rust-analyzer" "clippy" "rustfmt" ];
+        # Pinned Rust toolchain derived directly from rust-toolchain.toml
+        # so Nix builds and checks match the repository MSRV contract.
+        rustToolchain = pkgs.rust-bin.stable.${rustVersion}.${rustProfile}.override {
+          extensions = rustComponents;
         };
 
-        # Native build inputs
+        # Development shell adds rust-src and rust-analyzer on top of the
+        # MSRV/CI components required by rust-toolchain.toml.
+        devRustToolchain = pkgs.rust-bin.stable.${rustVersion}.${rustProfile}.override {
+          extensions = rustComponents ++ [ "rust-src" "rust-analyzer" ];
+        };
+
+        rustPlatform = pkgs.makeRustPlatform {
+          cargo = rustToolchain;
+          rustc = rustToolchain;
+        };
+
+        # Native build inputs: the workspace HTTP/TLS stack uses rustls
+        # (no OpenSSL dependency), utoipa-swagger-ui uses vendored assets for
+        # offline sandbox builds, and protobuf provides protoc for gRPC codegen.
         nativeBuildInputs = with pkgs; [
           rustToolchain
-          pkg-config
-          openssl
+          protobuf
         ];
 
-        # Build inputs
-        buildInputs = with pkgs; [
-          openssl
-        ] ++ lib.optionals stdenv.isDarwin [
+        # Platform-specific link inputs
+        buildInputs = with pkgs; lib.optionals stdenv.isDarwin [
           darwin.apple_sdk.frameworks.Security
           darwin.apple_sdk.frameworks.CoreFoundation
         ];
@@ -77,37 +93,95 @@
           gh
         ];
 
-      in
-      {
-        # Default package
-        packages.default = pkgs.rustPlatform.buildRustPackage {
-          pname = "hl7v2-rs";
+        commonMeta = with pkgs.lib; {
+          homepage = "https://github.com/EffortlessMetrics/hl7v2-rs";
+          license = licenses.agpl3Plus;
+          maintainers = [ ];
+        };
+
+        commonRustArgs = {
           version = workspaceVersion;
-
           src = ./.;
-
           cargoLock = {
             lockFile = ./Cargo.lock;
           };
-
           inherit nativeBuildInputs buildInputs;
+          PROTOC = "${pkgs.protobuf}/bin/protoc";
+        };
 
-          # Run tests during build
-          checkPhase = ''
-            cargo test --release --all
+        hl7v2Cli = rustPlatform.buildRustPackage (commonRustArgs // {
+          pname = "hl7v2-cli";
+          cargoBuildFlags = [ "-p" "hl7v2-cli" "--bin" "hl7v2-cli" ];
+          doCheck = false;
+
+          postInstall = ''
+            test -x "$out/bin/hl7v2-cli"
           '';
 
-          meta = with pkgs.lib; {
-            description = "Modern Rust HL7v2 Processor";
-            homepage = "https://github.com/EffortlessMetrics/hl7v2-rs";
-            license = licenses.agpl3Plus;
-            maintainers = [ ];
+          meta = commonMeta // {
+            description = "Command-line interface for HL7 v2 message manipulation and validation";
+            mainProgram = "hl7v2-cli";
           };
+        });
+
+        hl7v2Server = rustPlatform.buildRustPackage (commonRustArgs // {
+          pname = "hl7v2-server";
+          cargoBuildFlags = [ "-p" "hl7v2-server" "--bin" "hl7v2-server" ];
+          doCheck = false;
+
+          postInstall = ''
+            test -x "$out/bin/hl7v2-server"
+          '';
+
+          meta = commonMeta // {
+            description = "HTTP/REST and gRPC API server for HL7v2 message processing";
+            mainProgram = "hl7v2-server";
+          };
+        });
+
+        defaultPackage = pkgs.symlinkJoin {
+          name = "hl7v2-rs-${workspaceVersion}";
+          paths = [
+            hl7v2Cli
+            hl7v2Server
+          ];
+          meta = commonMeta // {
+            description = "HL7v2-rs primary Rust product binaries (hl7v2-cli and hl7v2-server)";
+          };
+        };
+
+        dockerImage = pkgs.dockerTools.buildLayeredImage {
+          name = "hl7v2-rs";
+          tag = workspaceVersion;
+
+          contents = [
+            hl7v2Server
+            pkgs.cacert
+          ];
+
+          config = {
+            Cmd = [ "${hl7v2Server}/bin/hl7v2-server" ];
+            ExposedPorts = {
+              "8080/tcp" = {};
+            };
+            Env = [
+              "RUST_LOG=info"
+              "BIND_ADDRESS=0.0.0.0:8080"
+            ];
+          };
+        };
+      in
+      {
+        packages = {
+          default = defaultPackage;
+          hl7v2-cli = hl7v2Cli;
+          hl7v2-server = hl7v2Server;
+          docker = dockerImage;
         };
 
         # Development shell
         devShells.default = pkgs.mkShell {
-          buildInputs = nativeBuildInputs ++ buildInputs ++ devTools;
+          buildInputs = [ devRustToolchain pkgs.protobuf ] ++ buildInputs ++ devTools;
 
           shellHook = ''
             echo "🏥 HL7v2-rs Development Environment"
@@ -128,7 +202,7 @@
             echo "  ajv validate -s schemas/profile/profile-v1.schema.json -d 'examples/profiles/*.yaml'"
             echo ""
             echo "Infrastructure:"
-            echo "  docker-compose up - Start local development stack"
+            echo "  docker compose -f infrastructure/docker/docker-compose.yml up --build -d"
             echo "  kubectl apply -f infrastructure/k8s/ - Deploy to Kubernetes"
             echo ""
 
@@ -149,7 +223,8 @@
           '';
 
           # Environment variables
-          RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
+          PROTOC = "${pkgs.protobuf}/bin/protoc";
+          RUST_SRC_PATH = "${devRustToolchain}/lib/rustlib/src/rust/library";
           RUST_BACKTRACE = "1";
         };
 
@@ -158,56 +233,54 @@
           buildInputs = nativeBuildInputs ++ buildInputs ++ [
             pkgs.nodePackages.ajv-cli
           ];
-        };
 
-        # Docker image
-        packages.docker = pkgs.dockerTools.buildLayeredImage {
-          name = "hl7v2-rs";
-          tag = workspaceVersion;
-
-          contents = [ self.packages.${system}.default ];
-
-          config = {
-            Cmd = [ "${self.packages.${system}.default}/bin/hl7v2-server" ];
-            ExposedPorts = {
-              "8080/tcp" = {};  # HTTP API
-              "2575/tcp" = {};  # MLLP (if implemented)
-            };
-            Env = [
-              "RUST_LOG=info"
-              "HL7V2_HOST=0.0.0.0"
-              "HL7V2_PORT=8080"
-            ];
-          };
+          PROTOC = "${pkgs.protobuf}/bin/protoc";
         };
 
         # Checks (run with `nix flake check`)
         checks = {
-          build = self.packages.${system}.default;
+          hl7v2-cli = hl7v2Cli;
+          hl7v2-server = hl7v2Server;
 
-          format = pkgs.runCommand "check-format" {
-            buildInputs = [ rustToolchain ];
+          format = pkgs.runCommand "hl7v2-check-format" {
+            nativeBuildInputs = [ rustToolchain ];
           } ''
             cd ${./.}
             cargo fmt --all -- --check
             touch $out
           '';
 
-          clippy = pkgs.runCommand "check-clippy" {
-            buildInputs = [ rustToolchain ] ++ buildInputs;
-          } ''
-            cd ${./.}
-            cargo clippy --all-targets --all-features -- -D warnings
-            touch $out
-          '';
+          clippy = rustPlatform.buildRustPackage (commonRustArgs // {
+            pname = "hl7v2-check-clippy";
+            doBuild = false;
+            doCheck = true;
+            checkPhase = ''
+              runHook preCheck
+              cargo clippy --locked --workspace --exclude hl7v2-python --all-targets --all-features -- -D warnings
+              runHook postCheck
+            '';
+            installPhase = ''
+              touch $out
+            '';
+          });
 
-          test = pkgs.runCommand "check-tests" {
-            buildInputs = [ rustToolchain ] ++ buildInputs;
-          } ''
-            cd ${./.}
-            cargo test --all
-            touch $out
-          '';
+          test = rustPlatform.buildRustPackage (commonRustArgs // {
+            pname = "hl7v2-check-tests";
+            doBuild = false;
+            doCheck = true;
+            checkPhase = ''
+              runHook preCheck
+              cargo test --locked -p hl7v2 --all-features --lib
+              cargo test --locked -p hl7v2-cli --lib
+              cargo test --locked -p hl7v2-server --lib
+              runHook postCheck
+            '';
+            installPhase = ''
+              touch $out
+            '';
+          });
+        } // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+          docker = dockerImage;
         };
       }
     );
