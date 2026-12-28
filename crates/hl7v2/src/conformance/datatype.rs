@@ -509,7 +509,7 @@ pub fn is_valid_birth_date(value: &str) -> bool {
     }
 
     // Check if date is not in the future
-    let current_date = chrono::Utc::now().format("%Y%m%d").to_string();
+    let current_date = jiff::Timestamp::now().strftime("%Y%m%d").to_string();
     value <= current_date.as_str()
 }
 
