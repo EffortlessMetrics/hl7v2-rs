@@ -17,13 +17,13 @@ use crate::server::CorsAllowedOrigins;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum BindScope {
-    /// Loopback-only address (`127.0.0.0/8`, `::1`, IPv4-mapped loopback, or `localhost:<port>`).
+    /// Loopback-only numeric socket address (`127.0.0.0/8`, `::1`, or IPv4-mapped loopback).
     Loopback,
-    /// Unspecified all-interface bind (`0.0.0.0`, `::`, or IPv4-mapped unspecified).
+    /// Unspecified all-interface numeric socket address (`0.0.0.0`, `::`, or IPv4-mapped unspecified).
     Unspecified,
-    /// Any other explicit IP address or non-loopback hostname.
+    /// Any other explicit numeric IP socket address.
     External,
-    /// Bind address could not be parsed as a valid `host:port` socket address.
+    /// Bind address could not be parsed as a valid numeric IP `SocketAddr` (including hostnames).
     Invalid,
 }
 
@@ -158,43 +158,26 @@ pub fn is_weak_api_key_placeholder(api_key: &str) -> bool {
 
 /// Classify a bind address string into a [`BindScope`].
 ///
-/// IPv4 and IPv6 socket literals (including IPv4-mapped IPv6 addresses) are
-/// classified via canonical IP semantics. For hostname forms (`<host>:<port>`),
-/// `localhost` (case-insensitive) is classified as [`BindScope::Loopback`], while
-/// any other hostname is classified fail-closed as [`BindScope::External`] because
-/// DNS resolution is not performed during policy classification.
+/// Matches the runtime [`SocketAddr`] contract used by `Server::serve`,
+/// `Server::serve_grpc`, and `ServerConfig::readiness_checks`: only numeric
+/// IPv4 and IPv6 socket literals (including IPv4-mapped IPv6 addresses via
+/// [`std::net::IpAddr::to_canonical`]) are accepted. Hostnames and malformed
+/// values are classified as [`BindScope::Invalid`] so `--print-config`,
+/// startup validation, and binding agree without performing DNS resolution.
 pub fn classify_bind_scope(bind_address: &str) -> BindScope {
     let trimmed = bind_address.trim();
-    if let Ok(addr) = trimmed.parse::<SocketAddr>() {
-        let canonical = addr.ip().to_canonical();
-        return if canonical.is_loopback() {
-            BindScope::Loopback
-        } else if canonical.is_unspecified() {
-            BindScope::Unspecified
-        } else {
-            BindScope::External
-        };
-    }
-
-    let Some((host, port)) = trimmed.rsplit_once(':') else {
-        return BindScope::Invalid;
-    };
-
-    if host.is_empty()
-        || port.is_empty()
-        || port.parse::<u16>().is_err()
-        || host.contains(char::is_whitespace)
-        || host.contains('[')
-        || host.contains(']')
-        || host.contains(':')
-    {
-        return BindScope::Invalid;
-    }
-
-    if host.eq_ignore_ascii_case("localhost") {
-        BindScope::Loopback
-    } else {
-        BindScope::External
+    match trimmed.parse::<SocketAddr>() {
+        Ok(addr) => {
+            let canonical = addr.ip().to_canonical();
+            if canonical.is_loopback() {
+                BindScope::Loopback
+            } else if canonical.is_unspecified() {
+                BindScope::Unspecified
+            } else {
+                BindScope::External
+            }
+        }
+        Err(_) => BindScope::Invalid,
     }
 }
 
@@ -226,8 +209,10 @@ pub fn evaluate_exposure_policy(
             findings.push(ExposureFinding {
                 code: ExposureFindingCode::InvalidBindAddress,
                 blocking: true,
-                message: format!("Invalid bind address: '{bind_address}' is not a valid host:port socket address"),
-                remediation: "set BIND_ADDRESS (or server.host/server.port) to a valid socket address such as 127.0.0.1:8080 or 0.0.0.0:8080".to_string(),
+                message: format!(
+                    "Invalid bind address: '{bind_address}' is not a valid numeric IP:port socket address"
+                ),
+                remediation: "set BIND_ADDRESS (or server.host/server.port) to a valid numeric socket address such as 127.0.0.1:8080, [::1]:8080, or 0.0.0.0:8080".to_string(),
             });
         }
         BindScope::Loopback => {

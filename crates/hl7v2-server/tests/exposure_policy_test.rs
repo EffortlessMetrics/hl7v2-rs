@@ -111,15 +111,15 @@ fn exposure_policy_table_driven_matrix() {
             expected_codes: &[],
         },
         Case {
-            name: "localhost hostname + no key + cors list",
+            name: "localhost hostname rejected as invalid numeric socket address",
             bind_address: "localhost:8080",
             api_key: None,
             cors_origins: explicit_cors(),
             allow_insecure_exposure: false,
-            expected_scope: BindScope::Loopback,
+            expected_scope: BindScope::Invalid,
             expected_api_key_configured: false,
-            expected_disposition: ExposureDisposition::AllowWithWarnings,
-            expected_codes: &[ExposureFindingCode::LoopbackUnauthenticated],
+            expected_disposition: ExposureDisposition::Reject,
+            expected_codes: &[ExposureFindingCode::InvalidBindAddress],
         },
         Case {
             name: "ipv4-mapped ipv6 loopback + key + cors list",
@@ -312,17 +312,17 @@ fn exposure_policy_table_driven_matrix() {
             expected_disposition: ExposureDisposition::Allow,
             expected_codes: &[],
         },
-        // Non-loopback hostname classified fail-closed as external
+        // Non-numeric hostnames are rejected as invalid bind addresses (matching SocketAddr binding)
         Case {
-            name: "external hostname + no key + cors list",
+            name: "hostname rejected as invalid numeric socket address",
             bind_address: "api.internal:8080",
             api_key: None,
             cors_origins: explicit_cors(),
             allow_insecure_exposure: false,
-            expected_scope: BindScope::External,
+            expected_scope: BindScope::Invalid,
             expected_api_key_configured: false,
             expected_disposition: ExposureDisposition::Reject,
-            expected_codes: &[ExposureFindingCode::ExternalUnauthenticated],
+            expected_codes: &[ExposureFindingCode::InvalidBindAddress],
         },
         // Empty and whitespace-only API keys treated as absent (cannot bypass fail-closed)
         Case {
@@ -455,6 +455,11 @@ fn classify_bind_scope_handles_ipv4_mapped_and_invalid_addresses() {
         BindScope::External
     );
     assert_eq!(classify_bind_scope("not-an-address"), BindScope::Invalid);
+    assert_eq!(
+        classify_bind_scope("not-a-bind-address:50051"),
+        BindScope::Invalid
+    );
+    assert_eq!(classify_bind_scope("localhost:8080"), BindScope::Invalid);
     assert_eq!(classify_bind_scope("127.0.0.1"), BindScope::Invalid);
     assert_eq!(classify_bind_scope("[::1]:notaport"), BindScope::Invalid);
 }

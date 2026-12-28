@@ -70,9 +70,10 @@ The original 2026-03-04 decision stated that an absent or empty `HL7V2_API_KEY` 
 To preserve zero-config local development while enforcing fail-closed security for networked deployments, `hl7v2-server` implements **Option A — fail closed on externally reachable binds** via a pure exposure-policy classifier (`evaluate_exposure_policy`):
 
 1. **Bind classification (`BindScope`)**:
-   - **Loopback**: IPv4 `127.0.0.0/8`, IPv6 `::1`, IPv4-mapped loopback (`::ffff:127.0.0.0/104`), and `localhost:<port>`.
+   - **Loopback**: IPv4 `127.0.0.0/8`, IPv6 `::1`, and IPv4-mapped loopback (`::ffff:127.0.0.0/104`).
    - **Unspecified**: IPv4 `0.0.0.0`, IPv6 `::`, and IPv4-mapped unspecified (`::ffff:0.0.0.0`).
-   - **External**: Any other valid IP literal or non-loopback hostname (non-loopback hostnames are classified fail-closed as external without DNS resolution; `Server::serve` requires a literal `SocketAddr`).
+   - **External**: Any other valid numeric IP socket literal.
+   - **Invalid**: Any non-`SocketAddr` value, including hostnames (matching `Server::serve`, `Server::serve_grpc`, and `ServerConfig::readiness_checks`, which bind numeric IP literals without DNS resolution).
 2. **Loopback ergonomics**:
    - Loopback binds permit unauthenticated operation and permissive `CorsAllowedOrigins::Any` with structured startup warnings (`ExposureDisposition::AllowWithWarnings`).
 3. **Fail-closed external binds**:

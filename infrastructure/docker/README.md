@@ -104,11 +104,11 @@ The Compose file supplies local defaults:
 | `RUST_LOG` | `hl7v2_server=info,tower_http=warn` | Log filtering |
 | `RUST_LOG_FORMAT` | `json` | Structured JSON logs |
 
-Override the local API key through the host environment:
+Override the local API key through the host environment using a generated key:
 
 ```bash
-HL7V2_API_KEY='replace-for-local-use' \
-  docker compose -f infrastructure/docker/docker-compose.yml up --build -d
+export HL7V2_API_KEY="$(openssl rand -base64 32)"
+docker compose -f infrastructure/docker/docker-compose.yml up --build -d
 ```
 
 The checked-in `config/server.toml` configures the server’s bundle output and
@@ -129,11 +129,11 @@ With the service running, the smoke script uses:
 - `HL7V2_SERVER_SMOKE_TIMEOUT` to control startup waiting (default: 45
   seconds)
 
-For example:
+For example (using the generated `HL7V2_API_KEY` from the Compose startup command):
 
 ```bash
 HL7V2_SERVER_URL=http://127.0.0.1:8080 \
-HL7V2_API_KEY='replace-for-local-use' \
+HL7V2_API_KEY="${HL7V2_API_KEY}" \
 python tests/server_smoke/smoke.py
 ```
 
