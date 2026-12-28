@@ -165,11 +165,11 @@ ignore_without_reason = "deny"
 should_panic_without_expect = "deny"
 
 [workspace.dependencies]
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 thiserror = "2.0"
 chrono = { version = "0.4", features = ["serde"] }
-tokio = { version = "1.50", features = ["full"] }
+tokio = { version = "1.53.3", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
 metrics = "0.24"
