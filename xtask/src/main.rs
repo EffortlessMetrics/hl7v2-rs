@@ -3680,6 +3680,7 @@ const RETIRED_WORKSPACE_PACKAGES: &[&str] = &[
     "hl7v2-escape",
     "hl7v2-mllp",
     "hl7v2-network",
+    "hl7v2-path",
     "hl7v2-query",
     "hl7v2-json",
     "hl7v2-parser",
@@ -3688,11 +3689,18 @@ const RETIRED_WORKSPACE_PACKAGES: &[&str] = &[
     "hl7v2-batch",
     "hl7v2-stream",
     "hl7v2-prof",
+    "hl7v2-validation",
+    "hl7v2-datatype",
+    "hl7v2-datetime",
     "hl7v2-ack",
+    "hl7v2-faker",
+    "hl7v2-corpus",
     "hl7v2-template",
     "hl7v2-template-values",
     "hl7v2-gen",
     "hl7v2-redact",
+    "hl7v2-lifecycle",
+    "hl7v2-guard",
 ];
 
 const OBSOLETE_ACTION_REFS: &[&str] = &[
@@ -3819,23 +3827,38 @@ fn check_current_doc_drift(
     for (idx, line) in text.lines().enumerate() {
         let line_no = idx.saturating_add(1);
 
-        // 1. Obsolete / missing workflow filenames
+        // 1. Obsolete / missing local workflow filenames (skip external URLs and cross-repo refs)
         let mut scan = line;
         while let Some(pos) = scan.find(".github/workflows/") {
-            let Some(tail) = scan.get(pos..) else {
-                break;
-            };
-            let candidate: String = tail
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_'))
-                .collect();
-            let workflow_path = candidate.trim_end_matches('.');
-            if (workflow_path.ends_with(".yml") || workflow_path.ends_with(".yaml"))
-                && !target_paths.contains(workflow_path)
-            {
-                drift.push(format!(
-                    "{rel}:{line_no} references missing or obsolete workflow `{workflow_path}`"
-                ));
+            let prefix_token = scan
+                .get(..pos)
+                .unwrap_or("")
+                .rsplit(|c: char| {
+                    c.is_whitespace() || matches!(c, '(' | '[' | '`' | '"' | '\'' | '<' | '=')
+                })
+                .next()
+                .unwrap_or("");
+            let is_local_workflow_ref = prefix_token.is_empty()
+                || prefix_token == "./"
+                || prefix_token
+                    .split('/')
+                    .all(|segment| segment.is_empty() || segment == "." || segment == "..");
+            if is_local_workflow_ref {
+                let Some(tail) = scan.get(pos..) else {
+                    break;
+                };
+                let candidate: String = tail
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_'))
+                    .collect();
+                let workflow_path = candidate.trim_end_matches('.');
+                if (workflow_path.ends_with(".yml") || workflow_path.ends_with(".yaml"))
+                    && !target_paths.contains(workflow_path)
+                {
+                    drift.push(format!(
+                        "{rel}:{line_no} references missing or obsolete workflow `{workflow_path}`"
+                    ));
+                }
             }
             let advance = pos.saturating_add(".github/workflows/".len());
             let Some(next_scan) = scan.get(advance..) else {
@@ -13642,11 +13665,22 @@ bindings = "pyo3"
         // Historical/exempt docs pass cleanly
         check_doc_links_at(&root)?;
 
+        // Valid external workflow URLs and cross-repo reusable workflow refs pass cleanly
+        fs::write(
+            root.join("README.md"),
+            concat!(
+                "See [upstream](https://github.com/example/ci-templates/blob/main/.github/workflows/reusable.yml).\n",
+                "Uses `example/ci-templates/.github/workflows/reusable.yml@v1`.\n",
+                "Local: `.github/workflows/ci.yml` and `./.github/workflows/ci.yml`.\n",
+            ),
+        )?;
+        check_doc_links_at(&root)?;
+
         // Current contributor guide with all 4 drift categories fails
         fs::write(
             root.join("TESTING.md"),
             concat!(
-                "Run `-p hl7v2-core`.\n",
+                "Run `-p hl7v2-validation`.\n",
                 "See `.github/workflows/removed.yml`.\n",
                 "Uses `actions/checkout@v4`.\n",
                 "Set `HL7V2_PORT=8080`.\n",
