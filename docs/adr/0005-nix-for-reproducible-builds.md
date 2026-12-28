@@ -238,7 +238,7 @@ Container images are built from `packages.hl7v2-server` using Nix's `dockerTools
 
 ```nix
 dockerImage = pkgs.dockerTools.buildLayeredImage {
-  name = "hl7v2-server";
+  name = "hl7v2-rs";
   tag = workspaceVersion;
   contents = [
     hl7v2Server

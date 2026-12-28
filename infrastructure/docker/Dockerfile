@@ -26,8 +26,7 @@ COPY --from=builder /app/target/release/hl7v2-server /usr/local/bin/hl7v2-server
 
 USER hl7v2
 
-ENV BIND_ADDRESS=0.0.0.0:8080 \
-    RUST_LOG=info
+ENV RUST_LOG=info
 
 EXPOSE 8080
 

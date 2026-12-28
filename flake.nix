@@ -41,7 +41,8 @@
         };
 
         # Native build inputs: the workspace HTTP/TLS stack uses rustls
-        # (no OpenSSL dependency); protobuf provides protoc for hl7v2-server gRPC codegen.
+        # (no OpenSSL dependency), utoipa-swagger-ui uses vendored assets for
+        # offline sandbox builds, and protobuf provides protoc for gRPC codegen.
         nativeBuildInputs = with pkgs; [
           rustToolchain
           protobuf
@@ -150,7 +151,7 @@
         };
 
         dockerImage = pkgs.dockerTools.buildLayeredImage {
-          name = "hl7v2-server";
+          name = "hl7v2-rs";
           tag = workspaceVersion;
 
           contents = [

@@ -102,7 +102,6 @@ services:
       - "8080:8080"
     environment:
       - BIND_ADDRESS=0.0.0.0:8080
-      - HL7V2_API_KEY=${HL7V2_API_KEY:?HL7V2_API_KEY must be set}
       - RUST_LOG=info
     restart: unless-stopped
 

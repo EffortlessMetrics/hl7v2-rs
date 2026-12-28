@@ -78,7 +78,7 @@ Run the CLI or server directly:
 
 ```bash
 nix run .#hl7v2-cli -- --help
-HL7V2_API_KEY="replace-for-local-use" BIND_ADDRESS="127.0.0.1:8080" nix run .#hl7v2-server
+HL7V2_API_KEY="$(openssl rand -base64 32)" BIND_ADDRESS="127.0.0.1:8080" nix run .#hl7v2-server
 ```
 
 ### Docker Image
@@ -88,7 +88,7 @@ Build the layered server image with Nix (on Linux):
 ```bash
 nix build .#docker
 docker load < result
-docker run --rm -p 8080:8080 -e HL7V2_API_KEY="replace-for-local-use" hl7v2-server:1.5.0
+docker run --rm -p 8080:8080 -e HL7V2_API_KEY="$(openssl rand -base64 32)" -e HL7V2_CORS_ALLOWED_ORIGINS="https://app.example" hl7v2-rs:1.5.0
 ```
 
 The Nix Docker image:
