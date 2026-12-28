@@ -33,7 +33,7 @@
 //! ```
 
 use crate::model::{Atom, Field, Message};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -507,7 +507,7 @@ pub struct CorpusManifest {
     /// Generated message files
     pub messages: Vec<MessageInfo>,
     /// Timestamp of generation
-    pub generated_at: DateTime<Utc>,
+    pub generated_at: Timestamp,
     /// Train/validation/test splits (optional)
     #[serde(default)]
     pub splits: CorpusSplits,
@@ -523,7 +523,7 @@ impl CorpusManifest {
             templates: Vec::new(),
             profiles: Vec::new(),
             messages: Vec::new(),
-            generated_at: Utc::now(),
+            generated_at: Timestamp::now(),
             splits: CorpusSplits::default(),
         }
     }

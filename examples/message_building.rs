@@ -134,7 +134,7 @@ fn build_msh_segment(delims: &Delims) -> Result<Segment, Error> {
     fields.push(create_simple_field("LABORATORY"));
 
     // MSH-7: Date/Time of Message (current timestamp)
-    let timestamp = chrono::Utc::now().format("%Y%m%d%H%M%S").to_string();
+    let timestamp = jiff::Timestamp::now().strftime("%Y%m%d%H%M%S").to_string();
     fields.push(create_simple_field(&timestamp));
 
     // MSH-8: Security (empty - optional)
@@ -144,7 +144,7 @@ fn build_msh_segment(delims: &Delims) -> Result<Segment, Error> {
     fields.push(create_composite_field(&["ADT", "A01", "ADT_A01"]));
 
     // MSH-10: Message Control ID (unique identifier)
-    let control_id = format!("MSG{}", chrono::Utc::now().format("%Y%m%d%H%M%S"));
+    let control_id = format!("MSG{}", jiff::Timestamp::now().strftime("%Y%m%d%H%M%S"));
     fields.push(create_simple_field(&control_id));
 
     // MSH-11: Processing ID (P = Production, T = Training, D = Debugging)
@@ -289,7 +289,7 @@ fn build_message_with_custom_delimiters() -> Result<Message, Error> {
     fields.push(create_simple_field("CUSTOM_FAC"));
 
     // MSH-7: Date/Time
-    let timestamp = chrono::Utc::now().format("%Y%m%d%H%M%S").to_string();
+    let timestamp = jiff::Timestamp::now().strftime("%Y%m%d%H%M%S").to_string();
     fields.push(create_simple_field(&timestamp));
 
     // MSH-8: Security - empty
@@ -351,7 +351,7 @@ fn build_ack_message() -> Result<Message, Error> {
     fields.push(create_simple_field("SEND_FAC"));
 
     // MSH-7: Date/Time
-    let timestamp = chrono::Utc::now().format("%Y%m%d%H%M%S").to_string();
+    let timestamp = jiff::Timestamp::now().strftime("%Y%m%d%H%M%S").to_string();
     fields.push(create_simple_field(&timestamp));
 
     // MSH-8: Security - empty

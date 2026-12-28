@@ -15,7 +15,6 @@
 //! use hl7v2::conformance::datatype::datetime::{
 //!     parse_hl7_dt, parse_hl7_tm, parse_hl7_ts, parse_hl7_ts_with_precision, TimestampPrecision,
 //! };
-//! use chrono::Datelike;
 //!
 //! // Parse date (DT)
 //! let date = parse_hl7_dt("20250128").unwrap();
@@ -33,7 +32,7 @@
 //! assert!(ts1.is_same_day(&ts2));
 //! ```
 
-use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
+use jiff::civil::{Date, DateTime};
 
 /// Error type for date/time parsing
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -82,7 +81,7 @@ pub enum TimestampPrecision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedTimestamp {
     /// The parsed datetime
-    pub datetime: NaiveDateTime,
+    pub datetime: DateTime,
     /// The precision of the timestamp
     pub precision: TimestampPrecision,
     /// Fractional seconds, right-padded to six digits for storage when present.
@@ -91,7 +90,7 @@ pub struct ParsedTimestamp {
 
 impl ParsedTimestamp {
     /// Create a new parsed timestamp
-    pub fn new(datetime: NaiveDateTime, precision: TimestampPrecision) -> Self {
+    pub fn new(datetime: DateTime, precision: TimestampPrecision) -> Self {
         Self {
             datetime,
             precision,
@@ -100,7 +99,7 @@ impl ParsedTimestamp {
     }
 
     /// Create with fractional seconds
-    pub fn with_fractional(datetime: NaiveDateTime, fractional: u32) -> Self {
+    pub fn with_fractional(datetime: DateTime, fractional: u32) -> Self {
         Self {
             datetime,
             precision: TimestampPrecision::FractionalSecond,
@@ -140,20 +139,20 @@ impl ParsedTimestamp {
     /// Format as HL7 TS string
     pub fn to_hl7_string(&self) -> String {
         match self.precision {
-            TimestampPrecision::Year => self.datetime.format("%Y").to_string(),
-            TimestampPrecision::Month => self.datetime.format("%Y%m").to_string(),
-            TimestampPrecision::Day => self.datetime.format("%Y%m%d").to_string(),
-            TimestampPrecision::Hour => self.datetime.format("%Y%m%d%H").to_string(),
-            TimestampPrecision::Minute => self.datetime.format("%Y%m%d%H%M").to_string(),
-            TimestampPrecision::Second => self.datetime.format("%Y%m%d%H%M%S").to_string(),
+            TimestampPrecision::Year => self.datetime.strftime("%Y").to_string(),
+            TimestampPrecision::Month => self.datetime.strftime("%Y%m").to_string(),
+            TimestampPrecision::Day => self.datetime.strftime("%Y%m%d").to_string(),
+            TimestampPrecision::Hour => self.datetime.strftime("%Y%m%d%H").to_string(),
+            TimestampPrecision::Minute => self.datetime.strftime("%Y%m%d%H%M").to_string(),
+            TimestampPrecision::Second => self.datetime.strftime("%Y%m%d%H%M%S").to_string(),
             TimestampPrecision::FractionalSecond => {
                 if let Some(frac) = self.fractional_seconds {
                     let frac = format!("{frac:06}");
                     let frac = frac.trim_end_matches('0');
                     let frac = if frac.is_empty() { "0" } else { frac };
-                    format!("{}.{}", self.datetime.format("%Y%m%d%H%M%S"), frac)
+                    format!("{}.{}", self.datetime.strftime("%Y%m%d%H%M%S"), frac)
                 } else {
-                    self.datetime.format("%Y%m%d%H%M%S").to_string()
+                    self.datetime.strftime("%Y%m%d%H%M%S").to_string()
                 }
             }
         }
@@ -166,7 +165,7 @@ impl ParsedTimestamp {
 ///
 /// Returns [`DateTimeError::InvalidDateFormat`] when the text is not exactly
 /// eight ASCII digits or does not represent a valid calendar date.
-pub fn parse_hl7_dt(s: &str) -> Result<NaiveDate, DateTimeError> {
+pub fn parse_hl7_dt(s: &str) -> Result<Date, DateTimeError> {
     let s = s.trim();
 
     if s.len() != 8 {
@@ -182,8 +181,7 @@ pub fn parse_hl7_dt(s: &str) -> Result<NaiveDate, DateTimeError> {
         ));
     }
 
-    NaiveDate::parse_from_str(s, "%Y%m%d")
-        .map_err(|e| DateTimeError::InvalidDateFormat(e.to_string()))
+    Date::strptime("%Y%m%d", s).map_err(|e| DateTimeError::InvalidDateFormat(e.to_string()))
 }
 
 /// Parse HL7 time (TM format: HHMM[SS[.S...]], 1 to 4 fractional digits).
@@ -291,7 +289,7 @@ pub fn parse_hl7_tm(s: &str) -> Result<(u32, u32, u32, Option<u32>), DateTimeErr
 /// Returns [`DateTimeError::InvalidTimestampFormat`] when the text is too short
 /// or contains non-ASCII bytes. Returns date/time errors from the contained
 /// `DT` and `TM` components when either component is invalid.
-pub fn parse_hl7_ts(s: &str) -> Result<NaiveDateTime, DateTimeError> {
+pub fn parse_hl7_ts(s: &str) -> Result<DateTime, DateTimeError> {
     let s = s.trim();
 
     if s.len() < 8 {
@@ -369,22 +367,22 @@ pub fn parse_hl7_ts_with_precision(s: &str) -> Result<ParsedTimestamp, DateTimeE
     // Parse based on precision
     match precision {
         TimestampPrecision::Year => {
-            let year: i32 = s
+            let year: i16 = s
                 .parse()
                 .map_err(|_err| DateTimeError::InvalidDateFormat("Invalid year".into()))?;
-            let date = NaiveDate::from_ymd_opt(year, 1, 1)
-                .ok_or_else(|| DateTimeError::DateOutOfRange("Invalid year".into()))?;
+            let date = Date::new(year, 1, 1)
+                .map_err(|_err| DateTimeError::DateOutOfRange("Invalid year".into()))?;
             Ok(ParsedTimestamp::new(midnight(date)?, precision))
         }
         TimestampPrecision::Month => {
-            let year = parse_i32_part(s, 0..4, || {
+            let year = parse_i16_part(s, 0..4, || {
                 DateTimeError::InvalidDateFormat("Invalid year".into())
             })?;
-            let month = parse_u32_part(s, 4..6, || {
+            let month = parse_i8_part(s, 4..6, || {
                 DateTimeError::InvalidDateFormat("Invalid month".into())
             })?;
-            let date = NaiveDate::from_ymd_opt(year, month, 1)
-                .ok_or_else(|| DateTimeError::DateOutOfRange("Invalid month".into()))?;
+            let date = Date::new(year, month, 1)
+                .map_err(|_err| DateTimeError::DateOutOfRange("Invalid month".into()))?;
             Ok(ParsedTimestamp::new(midnight(date)?, precision))
         }
         TimestampPrecision::Day => {
@@ -500,11 +498,11 @@ where
         .map_err(|_err| error())
 }
 
-fn parse_i32_part<F>(
+fn parse_i16_part<F>(
     value: &str,
     range: std::ops::Range<usize>,
     error: F,
-) -> Result<i32, DateTimeError>
+) -> Result<i16, DateTimeError>
 where
     F: Fn() -> DateTimeError,
 {
@@ -515,36 +513,56 @@ where
         .map_err(|_err| error())
 }
 
-fn midnight(date: NaiveDate) -> Result<NaiveDateTime, DateTimeError> {
-    date.and_hms_opt(0, 0, 0)
-        .ok_or_else(|| DateTimeError::TimeOutOfRange("Invalid midnight".to_string()))
+fn parse_i8_part<F>(
+    value: &str,
+    range: std::ops::Range<usize>,
+    error: F,
+) -> Result<i8, DateTimeError>
+where
+    F: Fn() -> DateTimeError,
+{
+    value
+        .get(range)
+        .ok_or_else(&error)?
+        .parse()
+        .map_err(|_err| error())
 }
 
-fn date_time(
-    date: NaiveDate,
-    hour: u32,
-    minute: u32,
-    second: u32,
-) -> Result<NaiveDateTime, DateTimeError> {
-    date.and_hms_opt(hour, minute, second)
-        .ok_or_else(|| DateTimeError::TimeOutOfRange("Invalid time combination".to_string()))
+fn midnight(date: Date) -> Result<DateTime, DateTimeError> {
+    Ok(date.at(0, 0, 0, 0))
+}
+
+fn date_time(date: Date, hour: u32, minute: u32, second: u32) -> Result<DateTime, DateTimeError> {
+    let hour =
+        i8::try_from(hour).map_err(|_err| DateTimeError::TimeOutOfRange("Invalid hour".into()))?;
+    let minute = i8::try_from(minute)
+        .map_err(|_err| DateTimeError::TimeOutOfRange("Invalid minute".into()))?;
+    let second = i8::try_from(second)
+        .map_err(|_err| DateTimeError::TimeOutOfRange("Invalid second".into()))?;
+    DateTime::new(
+        date.year(),
+        date.month(),
+        date.day(),
+        hour,
+        minute,
+        second,
+        0,
+    )
+    .map_err(|_err| DateTimeError::TimeOutOfRange("Invalid time combination".to_string()))
 }
 
 /// Truncate a datetime to a specific precision
-fn truncate_to_precision(dt: &NaiveDateTime, precision: TimestampPrecision) -> NaiveDateTime {
+fn truncate_to_precision(dt: &DateTime, precision: TimestampPrecision) -> DateTime {
     match precision {
-        TimestampPrecision::Year => NaiveDate::from_ymd_opt(dt.year(), 1, 1)
-            .and_then(|d| d.and_hms_opt(0, 0, 0))
+        TimestampPrecision::Year => Date::new(dt.year(), 1, 1)
+            .map(|d| d.at(0, 0, 0, 0))
             .unwrap_or(*dt),
-        TimestampPrecision::Month => NaiveDate::from_ymd_opt(dt.year(), dt.month(), 1)
-            .and_then(|d| d.and_hms_opt(0, 0, 0))
+        TimestampPrecision::Month => Date::new(dt.year(), dt.month(), 1)
+            .map(|d| d.at(0, 0, 0, 0))
             .unwrap_or(*dt),
-        TimestampPrecision::Day => dt.date().and_hms_opt(0, 0, 0).unwrap_or(*dt),
-        TimestampPrecision::Hour => dt
-            .with_minute(0)
-            .and_then(|d| d.with_second(0))
-            .unwrap_or(*dt),
-        TimestampPrecision::Minute => dt.with_second(0).unwrap_or(*dt),
+        TimestampPrecision::Day => dt.date().at(0, 0, 0, 0),
+        TimestampPrecision::Hour => dt.date().at(dt.hour(), 0, 0, 0),
+        TimestampPrecision::Minute => dt.date().at(dt.hour(), dt.minute(), 0, 0),
         TimestampPrecision::Second | TimestampPrecision::FractionalSecond => *dt,
     }
 }
@@ -566,12 +584,12 @@ pub fn is_valid_hl7_timestamp(s: &str) -> bool {
 
 /// Get current timestamp in HL7 format
 pub fn now_hl7() -> String {
-    chrono::Utc::now().format("%Y%m%d%H%M%S").to_string()
+    jiff::Timestamp::now().strftime("%Y%m%d%H%M%S").to_string()
 }
 
 /// Get current date in HL7 format
 pub fn today_hl7() -> String {
-    chrono::Utc::now().format("%Y%m%d").to_string()
+    jiff::Timestamp::now().strftime("%Y%m%d").to_string()
 }
 
 #[cfg(test)]
@@ -586,7 +604,7 @@ mod tests {
         is_valid_hl7_timestamp, now_hl7, parse_hl7_dt, parse_hl7_tm, parse_hl7_ts,
         parse_hl7_ts_with_precision, today_hl7, truncate_to_precision,
     };
-    use chrono::{Datelike, NaiveDate, Timelike};
+    use jiff::civil::Date;
 
     // ------------------------------------------------------------------
     // parse_hl7_dt
@@ -781,10 +799,7 @@ mod tests {
     #[test]
     fn parse_hl7_ts_date_only_midnight() {
         let dt = parse_hl7_ts("20250128").expect("date-only ts");
-        assert_eq!(
-            dt.date(),
-            NaiveDate::from_ymd_opt(2025, 1, 28).expect("ymd")
-        );
+        assert_eq!(dt.date(), Date::new(2025, 1, 28).expect("ymd"));
         assert_eq!(dt.hour(), 0);
         assert_eq!(dt.minute(), 0);
         assert_eq!(dt.second(), 0);
@@ -1004,9 +1019,7 @@ mod tests {
     // ------------------------------------------------------------------
     #[test]
     fn parsed_timestamp_new_sets_no_fractional() {
-        let dt = NaiveDate::from_ymd_opt(2025, 1, 28)
-            .and_then(|d| d.and_hms_opt(12, 0, 0))
-            .expect("valid dt");
+        let dt = Date::new(2025, 1, 28).expect("valid date").at(12, 0, 0, 0);
         let ts = ParsedTimestamp::new(dt, TimestampPrecision::Second);
         assert_eq!(ts.precision, TimestampPrecision::Second);
         assert_eq!(ts.fractional_seconds, None);
@@ -1014,9 +1027,7 @@ mod tests {
 
     #[test]
     fn parsed_timestamp_with_fractional_sets_fields() {
-        let dt = NaiveDate::from_ymd_opt(2025, 1, 28)
-            .and_then(|d| d.and_hms_opt(12, 0, 0))
-            .expect("valid dt");
+        let dt = Date::new(2025, 1, 28).expect("valid date").at(12, 0, 0, 0);
         let ts = ParsedTimestamp::with_fractional(dt, 123_456);
         assert_eq!(ts.precision, TimestampPrecision::FractionalSecond);
         assert_eq!(ts.fractional_seconds, Some(123_456));
@@ -1081,9 +1092,9 @@ mod tests {
 
     #[test]
     fn parsed_timestamp_to_hl7_string_fractional_without_frac_value() {
-        let dt = NaiveDate::from_ymd_opt(2025, 7, 15)
-            .and_then(|d| d.and_hms_opt(10, 34, 56))
-            .expect("dt");
+        let dt = Date::new(2025, 7, 15)
+            .expect("valid date")
+            .at(10, 34, 56, 0);
         // Construct a FractionalSecond precision but with no fractional_seconds
         // (covers the else branch of to_hl7_string).
         let ts = ParsedTimestamp {
@@ -1099,9 +1110,9 @@ mod tests {
     // ------------------------------------------------------------------
     #[test]
     fn truncate_to_precision_all_levels() {
-        let dt = NaiveDate::from_ymd_opt(2025, 7, 15)
-            .and_then(|d| d.and_hms_opt(10, 34, 56))
-            .expect("dt");
+        let dt = Date::new(2025, 7, 15)
+            .expect("valid date")
+            .at(10, 34, 56, 0);
 
         let year = truncate_to_precision(&dt, TimestampPrecision::Year);
         assert_eq!(year.month(), 1);

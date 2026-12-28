@@ -1645,7 +1645,9 @@ segments:
 
 #[cfg(test)]
 mod profile_lint_tests {
-    use super::super::{ProfileLintSeverity, lint_profile_yaml};
+    use super::super::{
+        ProfileLintSeverity, ProfileLoadError, lint_profile_yaml, load_profile_checked,
+    };
 
     #[test]
     fn test_lint_profile_yaml_accepts_minimal_profile() {
@@ -2006,6 +2008,147 @@ expression_guardrails:
                 "expression_guardrails.max_nesting_depth",
                 "expression_guardrails.allow_field_comparisons",
             ]
+        );
+    }
+
+    #[test]
+    fn test_profile_yaml_fixtures_parse_lint_and_round_trip()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixtures = [
+            (
+                "minimal_adt_a01",
+                r#"
+message_structure: ADT_A01
+version: "2.5.1"
+segments:
+  - id: MSH
+    required: true
+  - id: PID
+    required: true
+constraints:
+  - path: PID.3
+    required: true
+"#,
+            ),
+            (
+                "oru_r01_with_tables_and_lengths",
+                r#"
+message_structure: ORU_R01
+version: "2.5.1"
+message_type: "ORU^R01"
+segments:
+  - id: MSH
+    required: true
+  - id: PID
+    required: true
+  - id: OBR
+    required: true
+  - id: OBX
+    required: true
+    repeatable: true
+constraints:
+  - path: PID.3
+    required: true
+  - path: OBX.3
+    required: true
+lengths:
+  - path: PID.5.1
+    min: 1
+    max: 50
+datatypes:
+  - path: PID.7
+    type: TS
+hl7_tables:
+  - id: "0001"
+    name: "Administrative Sex"
+    version: "2.5.1"
+    codes:
+      - code: "F"
+        description: "Female"
+      - code: "M"
+        description: "Male"
+"#,
+            ),
+        ];
+
+        for (name, yaml) in fixtures {
+            let profile = load_profile_checked(yaml)?;
+            if profile.message_structure.is_empty() {
+                return Err(format!("{name} should have a non-empty message_structure").into());
+            }
+            if profile.version.is_empty() {
+                return Err(format!("{name} should have a non-empty version").into());
+            }
+
+            let lint_report = lint_profile_yaml(yaml);
+            if lint_report.error_count != 0 {
+                return Err(format!("{name} should lint without errors: {lint_report:?}").into());
+            }
+
+            let round_tripped_yaml = serde_yaml::to_string(&profile)?;
+            let round_tripped_profile = load_profile_checked(&round_tripped_yaml)?;
+            let expected_json = serde_json::to_value(&profile)?;
+            let round_tripped_json = serde_json::to_value(&round_tripped_profile)?;
+            if expected_json != round_tripped_json {
+                return Err(format!(
+                    "{name} should round-trip identically through YAML serialization"
+                )
+                .into());
+            }
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_malformed_and_untrusted_yaml_diagnostics() {
+        let malformed_with_location =
+            "message_structure: ADT_A01\nversion: \"2.5.1\"\nsegments: [unterminated\n";
+        let err = load_profile_checked(malformed_with_location);
+        assert!(
+            matches!(err, Err(ProfileLoadError::YamlParse(_))),
+            "malformed YAML should return ProfileLoadError::YamlParse, got: {err:?}"
+        );
+
+        let lint_report = lint_profile_yaml(malformed_with_location);
+        assert!(!lint_report.valid);
+        assert_eq!(lint_report.error_count, 1);
+        let first_issue = lint_report.issues.first();
+        assert!(first_issue.is_some());
+        if let Some(issue) = first_issue {
+            assert_eq!(issue.code, "yaml_parse_error");
+            assert!(
+                issue.message.contains("at line ") && issue.message.contains(", column "),
+                "expected line/column diagnostics in lint message: {}",
+                issue.message
+            );
+        }
+
+        let multi_doc = "message_structure: ADT_A01\nversion: \"2.5.1\"\nsegments: []\n---\nmessage_structure: ORU_R01\nversion: \"2.5.1\"\nsegments: []\n";
+        assert!(
+            matches!(
+                load_profile_checked(multi_doc),
+                Err(ProfileLoadError::YamlParse(_))
+            ),
+            "multi-document YAML should fail deterministically for single-profile loading"
+        );
+
+        let duplicate_key = "message_structure: ADT_A01\nmessage_structure: ORU_R01\nversion: \"2.5.1\"\nsegments: []\n";
+        assert!(
+            matches!(
+                load_profile_checked(duplicate_key),
+                Err(ProfileLoadError::YamlParse(_))
+            ),
+            "duplicate keys in YAML should fail deterministically"
+        );
+
+        let deeply_nested = format!("{}{}", "[".repeat(512), "]".repeat(512));
+        assert!(
+            matches!(
+                load_profile_checked(&deeply_nested),
+                Err(ProfileLoadError::YamlParse(_))
+            ),
+            "deeply nested YAML should fail deterministically without panic"
         );
     }
 }
