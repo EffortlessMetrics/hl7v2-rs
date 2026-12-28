@@ -1,5 +1,4 @@
 use crate::model::{Atom, Comp, Field, Message, Rep, Segment};
-use chrono::Datelike;
 use regex::Regex;
 
 use super::*;
@@ -954,42 +953,58 @@ fn validate_hl7_table(msg: &Message, table: &HL7Table, profile: &Profile, issues
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TemporalTolerance {
     /// Exact elapsed-time tolerance.
-    Fixed(chrono::Duration),
+    Fixed(jiff::SignedDuration),
     /// Calendar-year tolerance, preserving month/day/time where possible.
     CalendarYears(u32),
 }
 
 impl TemporalTolerance {
-    pub(super) fn deadline_after(
-        self,
-        after: chrono::DateTime<chrono::Utc>,
-    ) -> chrono::DateTime<chrono::Utc> {
+    pub(super) fn deadline_after(self, after: jiff::Timestamp) -> jiff::Timestamp {
         match self {
-            Self::Fixed(duration) => after
-                .checked_add_signed(duration)
-                .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+            Self::Fixed(duration) => after.checked_add(duration).unwrap_or(jiff::Timestamp::MAX),
             Self::CalendarYears(years) => {
-                let Ok(years) = i32::try_from(years) else {
-                    return chrono::DateTime::<chrono::Utc>::MAX_UTC;
+                let dt = jiff::tz::TimeZone::UTC.to_datetime(after);
+                let Ok(years) = i16::try_from(years) else {
+                    return jiff::Timestamp::MAX;
                 };
-                let Some(target_year) = after.year().checked_add(years) else {
-                    return chrono::DateTime::<chrono::Utc>::MAX_UTC;
+                let Some(target_year) = dt.year().checked_add(years) else {
+                    return jiff::Timestamp::MAX;
                 };
 
-                if let Some(deadline) = after.with_year(target_year) {
-                    return deadline;
+                if let Ok(target_dt) = jiff::civil::DateTime::new(
+                    target_year,
+                    dt.month(),
+                    dt.day(),
+                    dt.hour(),
+                    dt.minute(),
+                    dt.second(),
+                    dt.subsec_nanosecond(),
+                ) {
+                    return jiff::tz::TimeZone::UTC
+                        .to_timestamp(target_dt)
+                        .unwrap_or(jiff::Timestamp::MAX);
                 }
 
                 // Clamp leap day to the last valid day of February in
                 // a non-leap target year while preserving the time.
-                if after.month() == 2 && after.day() == 29 {
-                    return after
-                        .with_day(28)
-                        .and_then(|date| date.with_year(target_year))
-                        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
+                if dt.month() == 2
+                    && dt.day() == 29
+                    && let Ok(target_dt) = jiff::civil::DateTime::new(
+                        target_year,
+                        2,
+                        28,
+                        dt.hour(),
+                        dt.minute(),
+                        dt.second(),
+                        dt.subsec_nanosecond(),
+                    )
+                {
+                    return jiff::tz::TimeZone::UTC
+                        .to_timestamp(target_dt)
+                        .unwrap_or(jiff::Timestamp::MAX);
                 }
 
-                chrono::DateTime::<chrono::Utc>::MAX_UTC
+                jiff::Timestamp::MAX
             }
         }
     }
@@ -1023,14 +1038,16 @@ pub(super) fn parse_tolerance(raw: &str) -> Option<TemporalTolerance> {
     }
 
     let amount = amount_text.parse::<i64>().ok()?;
-    let duration = match unit {
-        's' => chrono::Duration::try_seconds(amount),
-        'm' => chrono::Duration::try_minutes(amount),
-        'h' => chrono::Duration::try_hours(amount),
-        'd' => chrono::Duration::try_days(amount),
+    let secs = match unit {
+        's' => Some(amount),
+        'm' => amount.checked_mul(60),
+        'h' => amount.checked_mul(3_600),
+        'd' => amount.checked_mul(86_400),
         _ => None,
     }?;
-    Some(TemporalTolerance::Fixed(duration))
+    Some(TemporalTolerance::Fixed(jiff::SignedDuration::from_secs(
+        secs,
+    )))
 }
 
 /// Validate temporal rule (date/time relationships)
@@ -1043,14 +1060,13 @@ fn validate_temporal_rule(msg: &Message, rule: &TemporalRule, issues: &mut Vec<I
         .tolerance
         .as_deref()
         .and_then(parse_tolerance)
-        .unwrap_or(TemporalTolerance::Fixed(chrono::Duration::zero()));
+        .unwrap_or(TemporalTolerance::Fixed(jiff::SignedDuration::ZERO));
 
     // Shared by the search predicate and final check so the two cannot
     // drift. `allow_equal` governs equality at the tolerance deadline:
     // strict rules require `before < after + tolerance`, while equal rules
     // accept `before <= after + tolerance`.
-    let violates = |before_time: chrono::DateTime<chrono::Utc>,
-                    after_time: chrono::DateTime<chrono::Utc>| {
+    let violates = |before_time: jiff::Timestamp, after_time: jiff::Timestamp| {
         let deadline = tolerance.deadline_after(after_time);
         if rule.allow_equal {
             before_time > deadline

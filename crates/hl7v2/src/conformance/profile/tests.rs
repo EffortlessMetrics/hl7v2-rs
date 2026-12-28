@@ -639,19 +639,27 @@ temporal_rules:
 
         assert_eq!(
             parse_tolerance("30s"),
-            chrono::Duration::try_seconds(30).map(TemporalTolerance::Fixed)
+            Some(TemporalTolerance::Fixed(jiff::SignedDuration::from_secs(
+                30
+            )))
         );
         assert_eq!(
             parse_tolerance("5m"),
-            chrono::Duration::try_minutes(5).map(TemporalTolerance::Fixed)
+            Some(TemporalTolerance::Fixed(jiff::SignedDuration::from_secs(
+                5 * 60
+            )))
         );
         assert_eq!(
             parse_tolerance("2h"),
-            chrono::Duration::try_hours(2).map(TemporalTolerance::Fixed)
+            Some(TemporalTolerance::Fixed(jiff::SignedDuration::from_secs(
+                2 * 3_600
+            )))
         );
         assert_eq!(
             parse_tolerance("1d"),
-            chrono::Duration::try_days(1).map(TemporalTolerance::Fixed)
+            Some(TemporalTolerance::Fixed(jiff::SignedDuration::from_secs(
+                86_400
+            )))
         );
         assert_eq!(
             parse_tolerance("1y"),
@@ -663,11 +671,13 @@ temporal_rules:
         );
         assert_eq!(
             parse_tolerance(" 5m "),
-            chrono::Duration::try_minutes(5).map(TemporalTolerance::Fixed)
+            Some(TemporalTolerance::Fixed(jiff::SignedDuration::from_secs(
+                5 * 60
+            )))
         );
         assert_eq!(
             parse_tolerance("0s"),
-            chrono::Duration::try_seconds(0).map(TemporalTolerance::Fixed)
+            Some(TemporalTolerance::Fixed(jiff::SignedDuration::ZERO))
         );
 
         // Malformed values must return None without panicking. Multibyte
@@ -693,25 +703,25 @@ temporal_rules:
     #[test]
     fn test_calendar_year_tolerance_preserves_repository_semantics() {
         use super::super::validation::parse_tolerance;
-        use chrono::{TimeZone, Utc};
 
-        let leap_day = Utc
-            .with_ymd_and_hms(2024, 2, 29, 12, 30, 45)
-            .single()
-            .unwrap();
+        let utc = |y: i16, m: i8, d: i8, h: i8, min: i8, s: i8| {
+            jiff::tz::TimeZone::UTC
+                .to_timestamp(jiff::civil::DateTime::new(y, m, d, h, min, s, 0).unwrap())
+                .unwrap()
+        };
+
+        let leap_day = utc(2024, 2, 29, 12, 30, 45);
         let one_year = parse_tolerance("1y").unwrap();
         assert_eq!(
             one_year.deadline_after(leap_day),
-            Utc.with_ymd_and_hms(2025, 2, 28, 12, 30, 45)
-                .single()
-                .unwrap()
+            utc(2025, 2, 28, 12, 30, 45)
         );
 
-        let birth = Utc.with_ymd_and_hms(1875, 9, 5, 0, 0, 0).single().unwrap();
+        let birth = utc(1875, 9, 5, 0, 0, 0);
         let one_hundred_fifty_years = parse_tolerance("150y").unwrap();
         assert_eq!(
             one_hundred_fifty_years.deadline_after(birth),
-            Utc.with_ymd_and_hms(2025, 9, 5, 0, 0, 0).single().unwrap()
+            utc(2025, 9, 5, 0, 0, 0)
         );
     }
 
